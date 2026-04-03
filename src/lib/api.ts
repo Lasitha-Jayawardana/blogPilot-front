@@ -49,17 +49,17 @@ export const githubApi = {
   disconnect: () => request("/github/disconnect", { method: "DELETE" }),
 };
 
-// Analytics
-export const analyticsApi = {
-  connect: () => request<{ url: string }>("/analytics/connect"),
-  status: () => request<GAConnection>("/analytics/status"),
-  properties: () => request<GAProperty[]>("/analytics/properties"),
-  selectProperty: (property_id: string, property_name: string) =>
-    request<GAConnection>("/analytics/select-property", {
+// Search Console
+export const searchConsoleApi = {
+  connect: () => request<{ url: string }>("/search-console/connect"),
+  status: () => request<SearchConsoleConnection>("/search-console/status"),
+  sites: () => request<SearchConsoleSite[]>("/search-console/sites"),
+  selectSite: (site_url: string, site_name: string) =>
+    request<SearchConsoleConnection>("/search-console/select-site", {
       method: "POST",
-      body: JSON.stringify({ property_id, property_name }),
+      body: JSON.stringify({ site_url, site_name }),
     }),
-  disconnect: () => request("/analytics/disconnect", { method: "DELETE" }),
+  disconnect: () => request("/search-console/disconnect", { method: "DELETE" }),
 };
 
 // Pipeline
@@ -92,31 +92,22 @@ export interface User {
 export interface RepoAnalysis {
   ssg: string;
   ssg_version?: string | null;
+  ci_cd?: string;
   content_directory: string;
-  frontmatter_format?: string;
-  frontmatter_schema?: {
+  file_naming?: string;
+  frontmatter?: {
     required_fields?: string[];
-    optional_fields?: string[];
     field_details?: Record<string, string>;
   };
-  file_naming?: string;
   writing_style?: {
-    avg_word_count?: number;
     tone?: string;
-    uses_images?: boolean;
+    avg_word_count?: number;
     uses_code_blocks?: boolean;
-    heading_structure?: string;
+    uses_images?: boolean;
   };
-  build_deploy?: {
-    ci_cd?: string;
-    build_command?: string;
-    notes?: string;
-  };
-  sample_posts?: Array<{
+  existing_posts?: Array<{
     filename: string;
-    title?: string;
-    word_count?: number;
-    frontmatter_fields?: string[];
+    title: string;
   }>;
   warnings?: string[];
   summary: string;
@@ -135,10 +126,10 @@ export interface GitHubConnection {
   user_instructions: string | null;
 }
 
-export interface GAConnection {
+export interface SearchConsoleConnection {
   connected: boolean;
-  ga_property_id: string | null;
-  ga_property_name: string | null;
+  site_url: string | null;
+  site_name: string | null;
   connected_at: string | null;
 }
 
@@ -150,9 +141,9 @@ export interface Repo {
   html_url: string;
 }
 
-export interface GAProperty {
-  property_id: string;
-  display_name: string;
+export interface SearchConsoleSite {
+  site_url: string;
+  permission_level: string;
 }
 
 export interface ActivityLogEntry {

@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { githubApi, analyticsApi, pipelineApi, taskApi, type ActivityLogEntry, type GitHubConnection } from "@/lib/api";
+import { githubApi, searchConsoleApi, pipelineApi, taskApi, type ActivityLogEntry, type GitHubConnection } from "@/lib/api";
 import { useTaskStream } from "@/hooks/use-task-stream";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -57,8 +57,8 @@ export function DashboardPage() {
       window.history.replaceState({}, "", "/dashboard");
     }
     if (params.get("google") === "connected") {
-      toast.success("Google Analytics connected successfully");
-      queryClient.invalidateQueries({ queryKey: ["analytics", "status"] });
+      toast.success("Search Console connected successfully");
+      queryClient.invalidateQueries({ queryKey: ["search-console", "status"] });
       window.history.replaceState({}, "", "/dashboard");
     } else if (params.get("google") === "error") {
       toast.error("Failed to connect Google Analytics");
@@ -77,7 +77,7 @@ export function DashboardPage() {
 
       <div className="grid gap-6 md:grid-cols-2">
         <GitHubCard />
-        <AnalyticsCard />
+        <SearchConsoleCard />
       </div>
 
       <RepoAnalysisSection />
@@ -126,7 +126,7 @@ function RepoSettings({ status }: { status: GitHubConnection }) {
           <select
             value={status.repo_default_branch || ""}
             onChange={(e) => updateSettings.mutate({ branch: e.target.value })}
-            className="h-8 rounded-md border bg-background px-2 text-xs w-full max-w-[200px]"
+            className="h-8 rounded-md border bg-background px-2 text-xs w-full max-w-[200px] cursor-pointer hover:border-primary/50 transition-colors"
           >
             {branches?.map((b) => (
               <option key={b.name} value={b.name}>
@@ -237,7 +237,7 @@ function GitHubCard() {
                     No repository selected.{" "}
                     <button
                       onClick={() => setShowRepoDialog(true)}
-                      className="underline font-medium"
+                      className="underline font-medium cursor-pointer hover:text-primary transition-colors"
                     >
                       Select a repo
                     </button>
@@ -313,7 +313,7 @@ function GitHubCard() {
                   <div className="flex flex-wrap gap-1.5">
                     <button
                       onClick={() => setSelectedOrg(null)}
-                      className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
+                      className={`rounded-md border px-2.5 py-1 text-xs font-medium cursor-pointer transition-all duration-150 active:scale-95 ${
                         !selectedOrg ? "bg-primary text-primary-foreground border-primary" : "hover:bg-accent"
                       }`}
                     >
@@ -325,7 +325,7 @@ function GitHubCard() {
                         <button
                           key={org}
                           onClick={() => setSelectedOrg(selectedOrg === org ? null : org)}
-                          className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
+                          className={`rounded-md border px-2.5 py-1 text-xs font-medium cursor-pointer transition-all duration-150 active:scale-95 ${
                             selectedOrg === org ? "bg-primary text-primary-foreground border-primary" : "hover:bg-accent"
                           }`}
                         >
@@ -356,7 +356,7 @@ function GitHubCard() {
                         key={repo.full_name}
                         onClick={() => selectRepo.mutate(repo.full_name)}
                         disabled={selectRepo.isPending}
-                        className="flex w-full items-center justify-between rounded-lg border p-3 text-left hover:bg-accent transition-colors"
+                        className="flex w-full items-center justify-between rounded-lg border p-3 text-left cursor-pointer hover:bg-accent hover:border-accent-foreground/20 active:scale-[0.99] transition-all duration-150"
                       >
                         <div className="min-w-0">
                           <p className="font-medium text-sm truncate">{repo.full_name}</p>
@@ -380,41 +380,41 @@ function GitHubCard() {
   );
 }
 
-function AnalyticsCard() {
+function SearchConsoleCard() {
   const queryClient = useQueryClient();
-  const [showPropertyDialog, setShowPropertyDialog] = useState(false);
+  const [showSiteDialog, setShowSiteDialog] = useState(false);
 
   const { data: status, isLoading } = useQuery({
-    queryKey: ["analytics", "status"],
-    queryFn: analyticsApi.status,
+    queryKey: ["search-console", "status"],
+    queryFn: searchConsoleApi.status,
   });
 
-  const { data: properties, isLoading: propertiesLoading } = useQuery({
-    queryKey: ["analytics", "properties"],
-    queryFn: analyticsApi.properties,
-    enabled: showPropertyDialog && !!status?.connected,
+  const { data: sites, isLoading: sitesLoading } = useQuery({
+    queryKey: ["search-console", "sites"],
+    queryFn: searchConsoleApi.sites,
+    enabled: showSiteDialog && !!status?.connected,
   });
 
-  const selectProperty = useMutation({
-    mutationFn: ({ id, name }: { id: string; name: string }) =>
-      analyticsApi.selectProperty(id, name),
+  const selectSite = useMutation({
+    mutationFn: ({ url, name }: { url: string; name: string }) =>
+      searchConsoleApi.selectSite(url, name),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["analytics", "status"] });
-      setShowPropertyDialog(false);
-      toast.success("GA4 property connected");
+      queryClient.invalidateQueries({ queryKey: ["search-console", "status"] });
+      setShowSiteDialog(false);
+      toast.success("Search Console site connected");
     },
   });
 
   const disconnect = useMutation({
-    mutationFn: analyticsApi.disconnect,
+    mutationFn: searchConsoleApi.disconnect,
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["analytics", "status"] });
-      toast.success("Google Analytics disconnected");
+      queryClient.invalidateQueries({ queryKey: ["search-console", "status"] });
+      toast.success("Search Console disconnected");
     },
   });
 
   const handleConnect = async () => {
-    const data = await analyticsApi.connect();
+    const data = await searchConsoleApi.connect();
     window.location.href = data.url;
   };
 
@@ -439,56 +439,44 @@ function AnalyticsCard() {
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <BarChart3 className="h-5 w-5" />
-              <CardTitle className="text-lg">Google Analytics</CardTitle>
+              <CardTitle className="text-lg">Search Console</CardTitle>
             </div>
             <Badge variant={status?.connected ? "default" : "secondary"}>
               {status?.connected ? "Connected" : "Not connected"}
             </Badge>
           </div>
           <CardDescription>
-            Connect GA4 to analyze traffic and optimize content
+            Connect Google Search Console for SEO insights and content strategy
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
           {status?.connected ? (
             <>
-              {status.ga_property_name ? (
+              {status.site_url ? (
                 <div className="rounded-lg border p-3 text-sm">
                   <div className="flex items-center gap-2">
                     <BarChart3 className="h-4 w-4 text-muted-foreground" />
-                    <span className="font-medium">{status.ga_property_name}</span>
+                    <span className="font-medium">{status.site_name || status.site_url}</span>
                   </div>
-                  <p className="text-xs text-muted-foreground mt-1">
-                    Property ID: {status.ga_property_id}
+                  <p className="text-xs text-muted-foreground mt-1 font-mono">
+                    {status.site_url}
                   </p>
                 </div>
               ) : (
                 <Alert>
                   <AlertDescription>
-                    No property selected.{" "}
-                    <button
-                      onClick={() => setShowPropertyDialog(true)}
-                      className="underline font-medium"
-                    >
-                      Select a property
+                    No site selected.{" "}
+                    <button onClick={() => setShowSiteDialog(true)} className="underline font-medium cursor-pointer hover:text-primary transition-colors">
+                      Select a site
                     </button>
                   </AlertDescription>
                 </Alert>
               )}
               <div className="flex gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setShowPropertyDialog(true)}
-                >
-                  {status.ga_property_name ? "Change property" : "Select property"}
+                <Button variant="outline" size="sm" onClick={() => setShowSiteDialog(true)}>
+                  {status.site_url ? "Change site" : "Select site"}
                 </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => disconnect.mutate()}
-                  disabled={disconnect.isPending}
-                >
+                <Button variant="ghost" size="sm" onClick={() => disconnect.mutate()} disabled={disconnect.isPending}>
                   <Unplug className="mr-1.5 h-3.5 w-3.5" />
                   Disconnect
                 </Button>
@@ -497,43 +485,34 @@ function AnalyticsCard() {
           ) : (
             <Button onClick={handleConnect} className="w-full">
               <BarChart3 className="mr-2 h-4 w-4" />
-              Connect Google Analytics
+              Connect Search Console
             </Button>
           )}
         </CardContent>
       </Card>
 
-      <Dialog open={showPropertyDialog} onOpenChange={setShowPropertyDialog}>
+      <Dialog open={showSiteDialog} onOpenChange={setShowSiteDialog}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Select a GA4 property</DialogTitle>
-            <DialogDescription>
-              Choose the property that tracks your blog
-            </DialogDescription>
+            <DialogTitle>Select a Search Console site</DialogTitle>
+            <DialogDescription>Choose the site that matches your blog</DialogDescription>
           </DialogHeader>
           <div className="space-y-2">
-            {propertiesLoading ? (
+            {sitesLoading ? (
               Array.from({ length: 3 }).map((_, i) => (
                 <Skeleton key={i} className="h-14 w-full" />
               ))
             ) : (
-              properties?.map((prop) => (
+              sites?.map((site) => (
                 <button
-                  key={prop.property_id}
-                  onClick={() =>
-                    selectProperty.mutate({
-                      id: prop.property_id,
-                      name: prop.display_name,
-                    })
-                  }
-                  disabled={selectProperty.isPending}
-                  className="flex w-full items-center justify-between rounded-lg border p-3 text-left hover:bg-accent transition-colors"
+                  key={site.site_url}
+                  onClick={() => selectSite.mutate({ url: site.site_url, name: site.site_url })}
+                  disabled={selectSite.isPending}
+                  className="flex w-full items-center justify-between rounded-lg border p-3 text-left cursor-pointer hover:bg-accent hover:border-accent-foreground/20 active:scale-[0.99] transition-all duration-150"
                 >
                   <div>
-                    <p className="font-medium text-sm">{prop.display_name}</p>
-                    <p className="text-xs text-muted-foreground">
-                      ID: {prop.property_id}
-                    </p>
+                    <p className="font-medium text-sm font-mono">{site.site_url}</p>
+                    <p className="text-xs text-muted-foreground">{site.permission_level}</p>
                   </div>
                   <ArrowRight className="h-4 w-4 text-muted-foreground" />
                 </button>
@@ -702,27 +681,24 @@ function RepoAnalysisSection() {
           </div>
           <div className="rounded-lg border p-3 space-y-1">
             <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">CI/CD</p>
-            <p className="text-sm font-medium">{analysis.build_deploy?.ci_cd || "Not detected"}</p>
+            <p className="text-sm font-medium">{analysis.ci_cd || "Not detected"}</p>
           </div>
         </div>
 
-        {/* Frontmatter schema */}
-        {analysis.frontmatter_schema?.required_fields && (
+        {/* Frontmatter fields */}
+        {analysis.frontmatter?.required_fields && (
           <div className="rounded-lg border p-3 space-y-2">
             <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Frontmatter Fields</p>
             <div className="flex flex-wrap gap-1.5">
-              {analysis.frontmatter_schema.required_fields.map((field) => (
+              {analysis.frontmatter.required_fields.map((field: string) => (
                 <Badge key={field} variant="default" className="text-xs">{field}</Badge>
               ))}
-              {analysis.frontmatter_schema.optional_fields?.map((field) => (
-                <Badge key={field} variant="outline" className="text-xs">{field}</Badge>
-              ))}
             </div>
-            {analysis.frontmatter_schema.field_details && (
+            {analysis.frontmatter.field_details && (
               <div className="mt-2 space-y-1">
-                {Object.entries(analysis.frontmatter_schema.field_details).map(([key, val]) => (
+                {Object.entries(analysis.frontmatter.field_details).map(([key, val]) => (
                   <p key={key} className="text-xs text-muted-foreground">
-                    <span className="font-mono font-medium">{key}</span>: {val}
+                    <span className="font-mono font-medium">{key}</span>: {val as string}
                   </p>
                 ))}
               </div>
@@ -751,19 +727,17 @@ function RepoAnalysisSection() {
           </div>
         )}
 
-        {/* Sample posts */}
-        {analysis.sample_posts && analysis.sample_posts.length > 0 && (
+        {/* Existing posts */}
+        {analysis.existing_posts && analysis.existing_posts.length > 0 && (
           <div className="rounded-lg border p-3 space-y-2">
             <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-              Sample Posts Analyzed ({analysis.sample_posts.length})
+              Existing Blog Posts ({analysis.existing_posts.length})
             </p>
-            {analysis.sample_posts.map((post, i) => (
+            {analysis.existing_posts.map((post, i) => (
               <div key={i} className="flex items-center gap-2 text-xs">
                 <FileText className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-                <span className="font-mono">{post.filename}</span>
-                {post.word_count && (
-                  <span className="text-muted-foreground">({post.word_count} words)</span>
-                )}
+                <span className="font-medium">{post.title}</span>
+                <span className="text-muted-foreground font-mono">({post.filename})</span>
               </div>
             ))}
           </div>
@@ -799,7 +773,7 @@ function RepoAnalysisSection() {
             <div className="space-y-2">
               <button
                 onClick={() => setShowInstructions(!showInstructions)}
-                className="text-sm text-primary hover:underline flex items-center gap-1"
+                className="text-sm text-primary hover:underline flex items-center gap-1 cursor-pointer transition-colors duration-150"
               >
                 <MessageSquare className="h-3.5 w-3.5" />
                 {showInstructions ? "Hide instructions" : "Add custom instructions (optional)"}

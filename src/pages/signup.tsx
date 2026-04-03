@@ -76,7 +76,7 @@ export function SignupPage() {
             </Button>
             <p className="text-sm text-muted-foreground text-center">
               Already have an account?{" "}
-              <Link to="/login" className="text-primary underline-offset-4 hover:underline">
+              <Link to="/login" className="text-primary underline-offset-4 hover:underline cursor-pointer transition-colors">
                 Sign in
               </Link>
             </p>

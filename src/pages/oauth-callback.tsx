@@ -65,7 +65,7 @@ export function GoogleCallbackPage() {
     }
 
     if (code && state) {
-      fetch(`/api/analytics/callback?code=${code}&state=${state}`, {
+      fetch(`/api/search-console/callback?code=${code}&state=${state}`, {
         credentials: "include",
         redirect: "manual",
       })
