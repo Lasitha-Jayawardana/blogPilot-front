@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { githubApi, searchConsoleApi, pipelineApi, taskApi, type ActivityLogEntry, type GitHubConnection } from "@/lib/api";
+import { githubApi, searchConsoleApi, postsApi, taskApi, type ActivityLogEntry, type GitHubConnection, type Finding } from "@/lib/api";
 import { useTaskStream } from "@/hooks/use-task-stream";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -82,7 +82,7 @@ export function DashboardPage() {
 
       <RepoAnalysisSection />
       <Separator />
-      <GenerateSection />
+      <PostsSection />
       <Separator />
       <HistorySection />
     </div>
@@ -100,7 +100,27 @@ function RepoSettings({ status }: { status: GitHubConnection }) {
 
   const updateSettings = useMutation({
     mutationFn: githubApi.updateSettings,
-    onSuccess: () => {
+    onMutate: async (data) => {
+      // Optimistic update — immediately reflect the change in UI
+      await queryClient.cancelQueries({ queryKey: ["github", "status"] });
+      const previous = queryClient.getQueryData<GitHubConnection>(["github", "status"]);
+      if (previous) {
+        queryClient.setQueryData(["github", "status"], {
+          ...previous,
+          repo_default_branch: data.branch ?? previous.repo_default_branch,
+          content_directory: data.content_directory ?? previous.content_directory,
+          analysis_verified: false,
+        });
+      }
+      return { previous };
+    },
+    onError: (_err, _data, context) => {
+      if (context?.previous) {
+        queryClient.setQueryData(["github", "status"], context.previous);
+      }
+      toast.error("Failed to update settings");
+    },
+    onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ["github", "status"] });
       toast.success("Settings updated");
     },
@@ -665,6 +685,20 @@ function RepoAnalysisSection() {
         <CardDescription className="line-clamp-3">{analysis.summary}</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
+        {/* Product context */}
+        {analysis.product && (
+          <div className="rounded-lg border border-primary/20 bg-primary/5 p-3 space-y-1">
+            <p className="text-xs font-medium text-primary uppercase tracking-wider">Product</p>
+            <p className="text-sm font-semibold">{analysis.product.name}</p>
+            <p className="text-sm text-muted-foreground">{analysis.product.description}</p>
+            <div className="flex flex-wrap gap-1.5 mt-2">
+              {analysis.product.key_features?.map((f) => (
+                <Badge key={f} variant="outline" className="text-xs">{f}</Badge>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* Key findings grid */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div className="rounded-lg border p-3 space-y-1">
@@ -847,30 +881,366 @@ function RepoAnalysisSection() {
   );
 }
 
-function GenerateSection() {
+function PostsSection() {
+  const [activeTab, setActiveTab] = useState<"improve" | "generate">("improve");
+  const { data: ghStatus } = useQuery({ queryKey: ["github", "status"], queryFn: githubApi.status });
+  const canOperate = ghStatus?.connected && ghStatus?.repo_full_name && ghStatus?.analysis_verified;
+  const existingPosts = ghStatus?.repo_analysis?.existing_posts || [];
+
+  return (
+    <div className="space-y-4">
+      <h2 className="text-xl font-semibold tracking-tight">Blog Posts</h2>
+      <div className="flex gap-1 border-b">
+        <button
+          onClick={() => setActiveTab("improve")}
+          className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${activeTab === "improve" ? "border-primary text-primary" : "border-transparent text-muted-foreground hover:text-foreground"}`}
+        >
+          Improve Existing
+        </button>
+        <button
+          onClick={() => setActiveTab("generate")}
+          className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${activeTab === "generate" ? "border-primary text-primary" : "border-transparent text-muted-foreground hover:text-foreground"}`}
+        >
+          Generate New
+        </button>
+      </div>
+
+      {activeTab === "improve" ? (
+        <ImproveTab canOperate={!!canOperate} existingPosts={existingPosts} />
+      ) : (
+        <GenerateTab canOperate={!!canOperate} />
+      )}
+    </div>
+  );
+}
+
+
+function ImproveTab({ canOperate, existingPosts }: { canOperate: boolean; existingPosts: Array<{ filename: string; title: string }> }) {
+  const queryClient = useQueryClient();
+  const [selectedPost, setSelectedPost] = useState<string | null>(null);
+  const [analyzeTaskId, setAnalyzeTaskId] = useState<number | null>(null);
+  const [applyTaskId, setApplyTaskId] = useState<number | null>(null);
+  const [selectedFindings, setSelectedFindings] = useState<Set<number>>(new Set());
+
+  const analyzeStream = useTaskStream(analyzeTaskId);
+  const applyStream = useTaskStream(applyTaskId);
+
+  const startAnalysis = useMutation({
+    mutationFn: (filename: string) => postsApi.improve.analyze(filename),
+    onSuccess: (data) => {
+      setAnalyzeTaskId(data.task_id);
+      setApplyTaskId(null);
+      setSelectedFindings(new Set());
+    },
+    onError: (error: Error) => toast.error(error.message),
+  });
+
+  const startApply = useMutation({
+    mutationFn: () => {
+      const findings = (analyzeStream.result?.findings as Finding[]) || [];
+      const approved = findings.filter((_: Finding, i: number) => selectedFindings.has(i));
+      return postsApi.improve.apply(selectedPost!, approved);
+    },
+    onSuccess: (data) => {
+      setApplyTaskId(data.task_id);
+    },
+    onError: (error: Error) => toast.error(error.message),
+  });
+
+  useEffect(() => {
+    if (analyzeStream.status === "failed") {
+      toast.error(analyzeStream.errorMessage || "Analysis failed");
+      queryClient.invalidateQueries({ queryKey: ["posts", "history"] });
+    }
+  }, [analyzeStream.status, analyzeStream.errorMessage, queryClient]);
+
+  useEffect(() => {
+    if (applyStream.status === "completed") {
+      toast.success("Improvements applied — PR created!");
+      queryClient.invalidateQueries({ queryKey: ["posts", "history"] });
+    } else if (applyStream.status === "failed") {
+      toast.error(applyStream.errorMessage || "Failed to apply improvements");
+      queryClient.invalidateQueries({ queryKey: ["posts", "history"] });
+    }
+  }, [applyStream.status, applyStream.errorMessage, queryClient]);
+
+  const handleReset = () => {
+    setSelectedPost(null);
+    setAnalyzeTaskId(null);
+    setApplyTaskId(null);
+    setSelectedFindings(new Set());
+    analyzeStream.reset();
+    applyStream.reset();
+  };
+
+  const isAnalyzing = analyzeTaskId && analyzeStream.status === "running";
+  const analysisReady = analyzeStream.status === "completed" && analyzeStream.result?.phase === "analysis";
+  const isApplying = applyTaskId && applyStream.status === "running";
+  const isApplied = applyStream.status === "completed" && applyStream.result?.pr_url;
+  const findings = (analyzeStream.result?.findings as Finding[]) || [];
+
+  const severityOrder = { high: 0, medium: 1, low: 2 };
+  const sortedFindings = [...findings].sort((a, b) => (severityOrder[a.severity] ?? 3) - (severityOrder[b.severity] ?? 3));
+
+  const toggleFinding = (i: number) => {
+    const next = new Set(selectedFindings);
+    if (next.has(i)) next.delete(i); else next.add(i);
+    setSelectedFindings(next);
+  };
+
+  const selectAll = () => setSelectedFindings(new Set(findings.map((_: Finding, i: number) => i)));
+
+  // Applied — show PR link
+  if (isApplied) {
+    return (
+      <Card>
+        <CardContent className="pt-6 space-y-4">
+          <div className="flex items-center gap-3">
+            <CheckCircle2 className="h-5 w-5 text-green-600" />
+            <div>
+              <p className="font-medium">Improvements applied!</p>
+              <p className="text-sm text-muted-foreground">{applyStream.result?.changes_applied} changes applied to {selectedPost}</p>
+            </div>
+          </div>
+          {applyStream.activityLog.length > 0 && <ActivityLog entries={applyStream.activityLog} />}
+          <div className="flex gap-3">
+            <a href={applyStream.result?.pr_url} target="_blank" rel="noopener noreferrer">
+              <Button><ExternalLink className="mr-2 h-4 w-4" />View Pull Request</Button>
+            </a>
+            <Button variant="outline" onClick={handleReset}>Analyze another post</Button>
+          </div>
+        </CardContent>
+      </Card>
+    );
+  }
+
+  // Applying improvements
+  if (isApplying) {
+    return (
+      <Card>
+        <CardContent className="pt-6 space-y-4">
+          <div className="flex items-center gap-3">
+            <Loader2 className="h-5 w-5 animate-spin text-primary" />
+            <span className="font-medium">Applying improvements & creating PR...</span>
+            {applyStream.isConnected && (
+              <Badge variant="outline" className="text-xs gap-1">
+                <span className="h-1.5 w-1.5 rounded-full bg-green-500 animate-pulse" />Live
+              </Badge>
+            )}
+          </div>
+          <ActivityLog entries={applyStream.activityLog} />
+        </CardContent>
+      </Card>
+    );
+  }
+
+  // Analysis results — show findings with checkboxes
+  if (analysisReady && selectedPost) {
+    const severityColors = {
+      high: "bg-red-100 text-red-800 border-red-200",
+      medium: "bg-amber-100 text-amber-800 border-amber-200",
+      low: "bg-blue-100 text-blue-800 border-blue-200",
+    };
+    const categoryColors = {
+      seo: "bg-emerald-100 text-emerald-800",
+      aeo: "bg-violet-100 text-violet-800",
+      content: "bg-sky-100 text-sky-800",
+      technical: "bg-slate-100 text-slate-800",
+    };
+
+    return (
+      <div className="space-y-4">
+        <Card>
+          <CardHeader className="pb-3">
+            <div className="flex items-center justify-between">
+              <div>
+                <CardTitle className="text-base">{analyzeStream.result?.post_title || selectedPost}</CardTitle>
+                <CardDescription>
+                  {analyzeStream.result?.summary}
+                </CardDescription>
+              </div>
+              {analyzeStream.result?.overall_score != null && (
+                <div className={`text-2xl font-bold ${(analyzeStream.result.overall_score as number) >= 70 ? "text-green-600" : (analyzeStream.result.overall_score as number) >= 40 ? "text-amber-600" : "text-red-600"}`}>
+                  {analyzeStream.result.overall_score}/100
+                </div>
+              )}
+            </div>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {/* Search performance */}
+            {analyzeStream.result?.search_performance && (
+              <div className="grid grid-cols-4 gap-2 text-center">
+                {[
+                  { label: "Clicks", value: analyzeStream.result.search_performance.clicks },
+                  { label: "Impressions", value: analyzeStream.result.search_performance.impressions },
+                  { label: "CTR", value: `${analyzeStream.result.search_performance.ctr}%` },
+                  { label: "Position", value: analyzeStream.result.search_performance.position },
+                ].map((m) => (
+                  <div key={m.label} className="rounded-lg border p-2">
+                    <p className="text-xs text-muted-foreground">{m.label}</p>
+                    <p className="text-sm font-semibold">{m.value}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Findings with checkboxes */}
+            <div className="flex items-center justify-between">
+              <p className="text-sm font-medium">{findings.length} findings</p>
+              <div className="flex gap-2">
+                <Button variant="ghost" size="sm" onClick={selectAll} className="text-xs">Select all</Button>
+                <Button variant="ghost" size="sm" onClick={() => setSelectedFindings(new Set())} className="text-xs">Clear</Button>
+              </div>
+            </div>
+
+            <div className="space-y-2 max-h-80 overflow-y-auto">
+              {sortedFindings.map((f, sortedIdx) => {
+                const originalIdx = findings.indexOf(f);
+                return (
+                  <label
+                    key={sortedIdx}
+                    className={`flex gap-3 p-3 rounded-lg border cursor-pointer transition-colors ${selectedFindings.has(originalIdx) ? "bg-primary/5 border-primary/30" : "hover:bg-muted/50"}`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={selectedFindings.has(originalIdx)}
+                      onChange={() => toggleFinding(originalIdx)}
+                      className="mt-1 shrink-0"
+                    />
+                    <div className="flex-1 space-y-1">
+                      <div className="flex items-center gap-2">
+                        <span className={`text-[10px] px-1.5 py-0.5 rounded font-medium ${severityColors[f.severity]}`}>{f.severity}</span>
+                        <span className={`text-[10px] px-1.5 py-0.5 rounded font-medium ${categoryColors[f.category]}`}>{f.category}</span>
+                      </div>
+                      <p className="text-sm font-medium">{f.issue}</p>
+                      <p className="text-xs text-muted-foreground">{f.suggestion}</p>
+                      {f.proposed && (
+                        <p className="text-xs font-mono bg-green-50 text-green-800 rounded px-2 py-1 mt-1">{f.proposed}</p>
+                      )}
+                    </div>
+                  </label>
+                );
+              })}
+            </div>
+
+            <div className="flex gap-3 pt-2">
+              <Button onClick={() => startApply.mutate()} disabled={selectedFindings.size === 0 || startApply.isPending}>
+                {startApply.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <CheckCircle2 className="mr-2 h-4 w-4" />}
+                Apply {selectedFindings.size} Improvement{selectedFindings.size !== 1 ? "s" : ""}
+              </Button>
+              <Button variant="outline" onClick={handleReset}>Analyze another</Button>
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
+
+  // Analyzing — show progress
+  if (isAnalyzing) {
+    return (
+      <Card>
+        <CardContent className="pt-6 space-y-4">
+          <div className="flex items-center gap-3">
+            <Loader2 className="h-5 w-5 animate-spin text-primary" />
+            <span className="font-medium">Analyzing {selectedPost} for SEO/AEO improvements...</span>
+            {analyzeStream.isConnected && (
+              <Badge variant="outline" className="text-xs gap-1">
+                <span className="h-1.5 w-1.5 rounded-full bg-green-500 animate-pulse" />Live
+              </Badge>
+            )}
+          </div>
+          <ActivityLog entries={analyzeStream.activityLog} />
+        </CardContent>
+      </Card>
+    );
+  }
+
+  // Post list — select a post to analyze
+  if (!canOperate) {
+    return (
+      <Card>
+        <CardContent className="py-8 text-center text-muted-foreground">
+          Connect GitHub and verify repository analysis to get started.
+        </CardContent>
+      </Card>
+    );
+  }
+
+  return (
+    <Card>
+      <CardHeader className="pb-3">
+        <CardTitle className="text-base">Select a post to analyze</CardTitle>
+        <CardDescription>Choose an existing blog post for SEO/AEO analysis and improvement suggestions</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-2">
+        {existingPosts.length === 0 ? (
+          <p className="text-sm text-muted-foreground py-4 text-center">No posts found. Run repository analysis first.</p>
+        ) : (
+          <div className="space-y-1 max-h-64 overflow-y-auto">
+            {existingPosts.map((post) => (
+              <button
+                key={post.filename}
+                onClick={() => setSelectedPost(post.filename)}
+                className={`w-full flex items-center gap-3 p-3 rounded-lg text-left transition-colors ${selectedPost === post.filename ? "bg-primary/10 border border-primary/30" : "hover:bg-muted/50 border border-transparent"}`}
+              >
+                <FileText className="h-4 w-4 text-muted-foreground shrink-0" />
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm font-medium truncate">{post.title}</p>
+                  <p className="text-xs text-muted-foreground font-mono truncate">{post.filename}</p>
+                </div>
+                {selectedPost === post.filename && <ArrowRight className="h-4 w-4 text-primary shrink-0" />}
+              </button>
+            ))}
+          </div>
+        )}
+        {selectedPost && (
+          <div className="pt-3 border-t">
+            <Button
+              onClick={() => startAnalysis.mutate(selectedPost)}
+              disabled={startAnalysis.isPending}
+            >
+              {startAnalysis.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Eye className="mr-2 h-4 w-4" />}
+              Analyze for SEO/AEO
+            </Button>
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+
+function GenerateTab({ canOperate }: { canOperate: boolean }) {
   const queryClient = useQueryClient();
   const [pitchTaskId, setPitchTaskId] = useState<number | null>(null);
   const [genTaskId, setGenTaskId] = useState<number | null>(null);
   const [editedPitch, setEditedPitch] = useState<{ title: string; sections: string[]; rationale: string; notes: string } | null>(null);
 
-  const { data: ghStatus } = useQuery({ queryKey: ["github", "status"], queryFn: githubApi.status });
-  const { data: history } = useQuery({ queryKey: ["pipeline", "history"], queryFn: pipelineApi.history });
+  const { data: history } = useQuery({ queryKey: ["posts", "history"], queryFn: postsApi.history });
 
-  // Resume active tasks on mount
   useEffect(() => {
     if (pitchTaskId || genTaskId) return;
     if (!history?.length) return;
 
-    const running = history.find((r) => r.status === "running");
+    // Resume running tasks
+    const running = history.find((r) => r.status === "running" || r.status === "pending");
     if (running) {
-      if (running.task_type === "pitch") setPitchTaskId(running.id);
-      else if (running.task_type === "generate") setGenTaskId(running.id);
+      if (running.task_type === "generate_pitch") setPitchTaskId(running.id);
+      else if (running.task_type === "generate_create") setGenTaskId(running.id);
+      return;
+    }
+
+    // Resume most recent completed generation (show PR link)
+    const recentGen = history.find((r) => r.task_type === "generate_create" && r.status === "completed" && r.result?.pr_url);
+    if (recentGen) {
+      setGenTaskId(recentGen.id);
       return;
     }
 
     // Resume pitch awaiting approval
-    const pitch = history.find((r) => r.task_type === "pitch" && r.status === "completed" && r.result?.phase === "pitch");
-    if (pitch && !history.some((r) => r.task_type === "generate" && r.status === "completed")) {
+    const pitch = history.find((r) => r.task_type === "generate_pitch" && r.status === "completed" && r.result?.phase === "pitch");
+    if (pitch) {
       setPitchTaskId(pitch.id);
     }
   }, [history, pitchTaskId, genTaskId]);
@@ -878,7 +1248,6 @@ function GenerateSection() {
   const pitchStream = useTaskStream(pitchTaskId);
   const genStream = useTaskStream(genTaskId);
 
-  // When pitch completes, populate editable pitch
   useEffect(() => {
     if (pitchStream.status === "completed" && pitchStream.result?.phase === "pitch" && !editedPitch) {
       setEditedPitch({
@@ -887,270 +1256,224 @@ function GenerateSection() {
         rationale: pitchStream.result.rationale || "",
         notes: "",
       });
-      queryClient.invalidateQueries({ queryKey: ["pipeline", "history"] });
+      queryClient.invalidateQueries({ queryKey: ["posts", "history"] });
     } else if (pitchStream.status === "failed") {
       toast.error(pitchStream.errorMessage || "Failed to generate idea");
-      queryClient.invalidateQueries({ queryKey: ["pipeline", "history"] });
+      queryClient.invalidateQueries({ queryKey: ["posts", "history"] });
     }
   }, [pitchStream.status, pitchStream.result, pitchStream.errorMessage, editedPitch, queryClient]);
 
-  // When generation completes
   useEffect(() => {
     if (genStream.status === "completed") {
       toast.success("Blog post published as PR!");
-      queryClient.invalidateQueries({ queryKey: ["pipeline", "history"] });
+      queryClient.invalidateQueries({ queryKey: ["posts", "history"] });
     } else if (genStream.status === "failed") {
       toast.error(genStream.errorMessage || "Generation failed");
-      queryClient.invalidateQueries({ queryKey: ["pipeline", "history"] });
+      queryClient.invalidateQueries({ queryKey: ["posts", "history"] });
     }
   }, [genStream.status, genStream.errorMessage, queryClient]);
 
   const startPitch = useMutation({
-    mutationFn: pipelineApi.pitch,
-    onSuccess: (data) => {
-      setPitchTaskId(data.task_id);
-      setGenTaskId(null);
-      setEditedPitch(null);
-    },
-    onError: (error) => toast.error(error.message),
+    mutationFn: postsApi.generate.pitch,
+    onSuccess: (data) => { setPitchTaskId(data.task_id); setGenTaskId(null); setEditedPitch(null); },
+    onError: (error: Error) => toast.error(error.message),
   });
 
   const approvePitch = useMutation({
-    mutationFn: () => pipelineApi.approve(editedPitch!),
-    onSuccess: (data) => {
-      setGenTaskId(data.task_id);
-      toast.success("Generating full post and creating PR...");
-    },
-    onError: (error) => toast.error(error.message),
+    mutationFn: () => postsApi.generate.create(editedPitch!),
+    onSuccess: (data) => { setGenTaskId(data.task_id); toast.success("Generating full post and creating PR..."); },
+    onError: (error: Error) => toast.error(error.message),
   });
 
-  const canGenerate = ghStatus?.connected && ghStatus?.repo_full_name && ghStatus?.analysis_verified;
   const isPitching = pitchTaskId && pitchStream.status === "running";
   const isPitchReady = pitchStream.status === "completed" && pitchStream.result?.phase === "pitch" && editedPitch;
   const isGenerating = genTaskId && genStream.status === "running";
   const isPublished = genStream.status === "completed" && genStream.result?.pr_url;
 
   const handleReset = () => {
+    // Dismiss the completed pitch in backend so it won't be recovered
+    if (pitchTaskId && pitchStream.status === "completed") {
+      taskApi.dismiss(pitchTaskId).catch(() => {});
+    }
+    if (genTaskId && genStream.status === "completed") {
+      taskApi.dismiss(genTaskId).catch(() => {});
+    }
     setPitchTaskId(null); setGenTaskId(null); setEditedPitch(null);
     pitchStream.reset(); genStream.reset();
+    queryClient.invalidateQueries({ queryKey: ["posts", "history"] });
+  };
+
+  return (
+    <Card>
+      <CardContent className="pt-6">
+        {isPitching ? (
+          <div className="space-y-4">
+            <div className="flex items-center gap-3">
+              <Loader2 className="h-5 w-5 animate-spin text-primary" />
+              <span className="font-medium">Generating blog post idea...</span>
+              {pitchStream.isConnected && (
+                <Badge variant="outline" className="text-xs gap-1"><span className="h-1.5 w-1.5 rounded-full bg-green-500 animate-pulse" />Live</Badge>
+              )}
+            </div>
+            <ActivityLog entries={pitchStream.activityLog} />
+          </div>
+
+        ) : isPitchReady && !isGenerating && !isPublished ? (
+          <div className="space-y-5">
+            <div className="flex items-center gap-3">
+              <Sparkles className="h-5 w-5 text-primary" />
+              <div>
+                <p className="font-medium">Blog post idea — review before generating</p>
+                <p className="text-sm text-muted-foreground">Edit the title, sections, or add notes, then approve</p>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label className="text-sm font-medium">Title</Label>
+              <Input value={editedPitch.title} onChange={(e) => setEditedPitch({ ...editedPitch, title: e.target.value })} />
+            </div>
+
+            {editedPitch.rationale && (
+              <div className="rounded-lg border bg-muted/30 p-3 text-sm">
+                <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-1">Why this topic</p>
+                <p>{editedPitch.rationale}</p>
+              </div>
+            )}
+
+            {pitchStream.result?.target_audience && (
+              <div className="rounded-lg border bg-muted/30 p-3 text-sm">
+                <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-1">Target audience</p>
+                <p>{pitchStream.result.target_audience}</p>
+              </div>
+            )}
+
+            <div className="space-y-2">
+              <Label className="text-sm font-medium">Sections / Outline</Label>
+              {editedPitch.sections.map((section, i) => (
+                <div key={i} className="flex gap-2 items-center">
+                  <span className="text-xs text-muted-foreground w-5 text-right shrink-0">{i + 1}.</span>
+                  <Input
+                    value={section}
+                    onChange={(e) => { const updated = [...editedPitch.sections]; updated[i] = e.target.value; setEditedPitch({ ...editedPitch, sections: updated }); }}
+                    className="text-sm"
+                  />
+                </div>
+              ))}
+              <Button variant="ghost" size="sm" onClick={() => setEditedPitch({ ...editedPitch, sections: [...editedPitch.sections, ""] })} className="text-xs">+ Add section</Button>
+            </div>
+
+            {(pitchStream.result?.seo_keywords as string[] | undefined)?.length ? (
+              <div className="flex flex-wrap gap-1.5">
+                <span className="text-xs text-muted-foreground mr-1">SEO keywords:</span>
+                {(pitchStream.result!.seo_keywords as string[]).map((kw: string) => (
+                  <Badge key={kw} variant="outline" className="text-xs">{kw}</Badge>
+                ))}
+              </div>
+            ) : null}
+
+            <div className="space-y-1.5">
+              <Label className="text-sm font-medium">Additional notes (optional)</Label>
+              <Textarea placeholder="Any specific instructions..." value={editedPitch.notes} onChange={(e) => setEditedPitch({ ...editedPitch, notes: e.target.value })} rows={2} className="text-sm" />
+            </div>
+
+            <div className="flex gap-3 pt-1">
+              <Button onClick={() => approvePitch.mutate()} disabled={approvePitch.isPending || !editedPitch.title}>
+                {approvePitch.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <CheckCircle2 className="mr-2 h-4 w-4" />}
+                Approve & Generate
+              </Button>
+              <Button variant="outline" onClick={() => startPitch.mutate()} disabled={startPitch.isPending}><RefreshCw className="mr-2 h-4 w-4" />New idea</Button>
+              <Button variant="ghost" onClick={handleReset}>Discard</Button>
+            </div>
+          </div>
+
+        ) : isGenerating ? (
+          <div className="space-y-4">
+            <div className="flex items-center gap-3">
+              <Loader2 className="h-5 w-5 animate-spin text-primary" />
+              <span className="font-medium">Writing full post & creating PR...</span>
+              {genStream.isConnected && (
+                <Badge variant="outline" className="text-xs gap-1"><span className="h-1.5 w-1.5 rounded-full bg-green-500 animate-pulse" />Live</Badge>
+              )}
+            </div>
+            <ActivityLog entries={genStream.activityLog} />
+          </div>
+
+        ) : isPublished ? (
+          <div className="space-y-4">
+            <div className="flex items-center gap-3">
+              <CheckCircle2 className="h-5 w-5 text-green-600" />
+              <div>
+                <p className="font-medium">Pull request created!</p>
+                <p className="text-sm text-muted-foreground">{genStream.result?.generated_title}</p>
+              </div>
+            </div>
+            {genStream.activityLog.length > 0 && <ActivityLog entries={genStream.activityLog} />}
+            <div className="flex gap-3">
+              <a href={genStream.result?.pr_url} target="_blank" rel="noopener noreferrer">
+                <Button><ExternalLink className="mr-2 h-4 w-4" />View Pull Request</Button>
+              </a>
+              <Button variant="outline" onClick={handleReset}>Generate another</Button>
+            </div>
+          </div>
+
+        ) : pitchStream.status === "failed" || genStream.status === "failed" ? (
+          <div className="space-y-4">
+            <div className="flex items-center gap-3">
+              <XCircle className="h-5 w-5 text-destructive" />
+              <div>
+                <p className="font-medium">Failed</p>
+                <p className="text-sm text-muted-foreground">{pitchStream.errorMessage || genStream.errorMessage}</p>
+              </div>
+            </div>
+            <Button variant="outline" onClick={handleReset}>Try again</Button>
+          </div>
+
+        ) : (
+          <div className="flex flex-col items-center gap-4 py-4">
+            <div className="text-center">
+              <Sparkles className="h-10 w-10 text-primary mx-auto mb-3" />
+              <p className="font-medium">Ready to generate a new blog post</p>
+              <p className="text-sm text-muted-foreground mt-1">BlogPilot will propose an idea for you to review, then generate the full post</p>
+            </div>
+            <TooltipProvider>
+              <Tooltip>
+                <TooltipTrigger>
+                  <span>
+                    <Button size="lg" onClick={() => startPitch.mutate()} disabled={!canOperate || startPitch.isPending}>
+                      {startPitch.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Sparkles className="mr-2 h-4 w-4" />}
+                      Generate Idea
+                    </Button>
+                  </span>
+                </TooltipTrigger>
+                {!canOperate && (
+                  <TooltipContent><p>Verify the repository analysis first</p></TooltipContent>
+                )}
+              </Tooltip>
+            </TooltipProvider>
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+
+function HistorySection() {
+  const { data: history, isLoading } = useQuery({
+    queryKey: ["posts", "history"],
+    queryFn: postsApi.history,
+  });
+
+  const taskLabels: Record<string, string> = {
+    improve_analyze: "SEO Analysis",
+    improve_apply: "Improvements Applied",
+    generate_pitch: "Blog Post Idea",
+    generate_create: "Blog Post Generated",
   };
 
   return (
     <div className="space-y-4">
-      <h2 className="text-xl font-semibold tracking-tight">Generate Blog Post</h2>
-
-      <Card>
-        <CardContent className="pt-6">
-          {/* Pitching */}
-          {isPitching ? (
-            <div className="space-y-4">
-              <div className="flex items-center gap-3">
-                <Loader2 className="h-5 w-5 animate-spin text-primary" />
-                <span className="font-medium">Generating blog post idea...</span>
-                {pitchStream.isConnected && (
-                  <Badge variant="outline" className="text-xs gap-1">
-                    <span className="h-1.5 w-1.5 rounded-full bg-green-500 animate-pulse" />
-                    Live
-                  </Badge>
-                )}
-              </div>
-              <ActivityLog entries={pitchStream.activityLog} />
-            </div>
-
-          /* Pitch ready — review the idea */
-          ) : isPitchReady && !isGenerating && !isPublished ? (
-            <div className="space-y-5">
-              <div className="flex items-center gap-3">
-                <Sparkles className="h-5 w-5 text-primary" />
-                <div>
-                  <p className="font-medium">Blog post idea — review before generating</p>
-                  <p className="text-sm text-muted-foreground">Edit the title, sections, or add notes, then approve</p>
-                </div>
-              </div>
-
-              {/* Title */}
-              <div className="space-y-1.5">
-                <Label className="text-sm font-medium">Title</Label>
-                <Input
-                  value={editedPitch.title}
-                  onChange={(e) => setEditedPitch({ ...editedPitch, title: e.target.value })}
-                />
-              </div>
-
-              {/* Rationale */}
-              {editedPitch.rationale && (
-                <div className="rounded-lg border bg-muted/30 p-3 text-sm">
-                  <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-1">Why this topic</p>
-                  <p>{editedPitch.rationale}</p>
-                </div>
-              )}
-
-              {/* Pitch details from result */}
-              {pitchStream.result?.target_audience && (
-                <div className="rounded-lg border bg-muted/30 p-3 text-sm">
-                  <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-1">Target audience</p>
-                  <p>{pitchStream.result.target_audience}</p>
-                </div>
-              )}
-
-              {/* Editable sections */}
-              <div className="space-y-2">
-                <Label className="text-sm font-medium">Sections / Outline</Label>
-                {editedPitch.sections.map((section, i) => (
-                  <div key={i} className="flex gap-2 items-center">
-                    <span className="text-xs text-muted-foreground w-5 text-right shrink-0">{i + 1}.</span>
-                    <Input
-                      value={section}
-                      onChange={(e) => {
-                        const updated = [...editedPitch.sections];
-                        updated[i] = e.target.value;
-                        setEditedPitch({ ...editedPitch, sections: updated });
-                      }}
-                      className="text-sm"
-                    />
-                  </div>
-                ))}
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setEditedPitch({ ...editedPitch, sections: [...editedPitch.sections, ""] })}
-                  className="text-xs"
-                >
-                  + Add section
-                </Button>
-              </div>
-
-              {/* SEO keywords */}
-              {(pitchStream.result?.seo_keywords as string[] | undefined)?.length ? (
-                <div className="flex flex-wrap gap-1.5">
-                  <span className="text-xs text-muted-foreground mr-1">SEO keywords:</span>
-                  {(pitchStream.result!.seo_keywords as string[]).map((kw: string) => (
-                    <Badge key={kw} variant="outline" className="text-xs">{kw}</Badge>
-                  ))}
-                </div>
-              ) : null}
-
-              {/* User notes */}
-              <div className="space-y-1.5">
-                <Label className="text-sm font-medium">Additional notes (optional)</Label>
-                <Textarea
-                  placeholder="Any specific instructions, links to include, points to emphasize..."
-                  value={editedPitch.notes}
-                  onChange={(e) => setEditedPitch({ ...editedPitch, notes: e.target.value })}
-                  rows={2}
-                  className="text-sm"
-                />
-              </div>
-
-              {/* Actions */}
-              <div className="flex gap-3 pt-1">
-                <Button
-                  onClick={() => approvePitch.mutate()}
-                  disabled={approvePitch.isPending || !editedPitch.title}
-                >
-                  {approvePitch.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <CheckCircle2 className="mr-2 h-4 w-4" />}
-                  Approve & Generate
-                </Button>
-                <Button variant="outline" onClick={() => startPitch.mutate()} disabled={startPitch.isPending}>
-                  <RefreshCw className="mr-2 h-4 w-4" />
-                  New idea
-                </Button>
-                <Button variant="ghost" onClick={handleReset}>Discard</Button>
-              </div>
-            </div>
-
-          /* Generating full post + creating PR */
-          ) : isGenerating ? (
-            <div className="space-y-4">
-              <div className="flex items-center gap-3">
-                <Loader2 className="h-5 w-5 animate-spin text-primary" />
-                <span className="font-medium">Writing full post & creating PR...</span>
-                {genStream.isConnected && (
-                  <Badge variant="outline" className="text-xs gap-1">
-                    <span className="h-1.5 w-1.5 rounded-full bg-green-500 animate-pulse" />
-                    Live
-                  </Badge>
-                )}
-              </div>
-              <ActivityLog entries={genStream.activityLog} />
-            </div>
-
-          /* Published */
-          ) : isPublished ? (
-            <div className="space-y-4">
-              <div className="flex items-center gap-3">
-                <CheckCircle2 className="h-5 w-5 text-green-600" />
-                <div>
-                  <p className="font-medium">Pull request created!</p>
-                  <p className="text-sm text-muted-foreground">{genStream.result?.generated_title}</p>
-                </div>
-              </div>
-              {genStream.activityLog.length > 0 && <ActivityLog entries={genStream.activityLog} />}
-              <div className="flex gap-3">
-                <a href={genStream.result?.pr_url} target="_blank" rel="noopener noreferrer">
-                  <Button><ExternalLink className="mr-2 h-4 w-4" />View Pull Request</Button>
-                </a>
-                <Button variant="outline" onClick={handleReset}>Generate another</Button>
-              </div>
-            </div>
-
-          /* Failed */
-          ) : pitchStream.status === "failed" || genStream.status === "failed" ? (
-            <div className="space-y-4">
-              <div className="flex items-center gap-3">
-                <XCircle className="h-5 w-5 text-destructive" />
-                <div>
-                  <p className="font-medium">Failed</p>
-                  <p className="text-sm text-muted-foreground">{pitchStream.errorMessage || genStream.errorMessage}</p>
-                </div>
-              </div>
-              <Button variant="outline" onClick={handleReset}>Try again</Button>
-            </div>
-
-          /* Idle */
-          ) : (
-            <div className="flex flex-col items-center gap-4 py-4">
-              <div className="text-center">
-                <Sparkles className="h-10 w-10 text-primary mx-auto mb-3" />
-                <p className="font-medium">Ready to generate a new blog post</p>
-                <p className="text-sm text-muted-foreground mt-1">
-                  BlogPilot will propose an idea for you to review, then generate the full post
-                </p>
-              </div>
-              <TooltipProvider>
-                <Tooltip>
-                  <TooltipTrigger>
-                    <span>
-                      <Button size="lg" onClick={() => startPitch.mutate()} disabled={!canGenerate || startPitch.isPending}>
-                        {startPitch.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Sparkles className="mr-2 h-4 w-4" />}
-                        Generate Idea
-                      </Button>
-                    </span>
-                  </TooltipTrigger>
-                  {!canGenerate && (
-                    <TooltipContent>
-                      <p>{!ghStatus?.analysis_verified ? "Verify the repository analysis first" : "Connect GitHub and select a repository first"}</p>
-                    </TooltipContent>
-                  )}
-                </Tooltip>
-              </TooltipProvider>
-            </div>
-          )}
-        </CardContent>
-      </Card>
-    </div>
-  );
-}
-
-function HistorySection() {
-  const { data: history, isLoading } = useQuery({
-    queryKey: ["pipeline", "history"],
-    queryFn: pipelineApi.history,
-  });
-
-  return (
-    <div className="space-y-4">
-      <h2 className="text-xl font-semibold tracking-tight">Generation History</h2>
+      <h2 className="text-xl font-semibold tracking-tight">History</h2>
 
       {isLoading ? (
         <div className="space-y-3">
@@ -1161,7 +1484,7 @@ function HistorySection() {
       ) : !history?.length ? (
         <Card>
           <CardContent className="py-8 text-center text-muted-foreground">
-            No blog posts generated yet. Click "Generate Blog Post" to get started.
+            No activity yet. Improve an existing post or generate a new one to get started.
           </CardContent>
         </Card>
       ) : (
@@ -1179,32 +1502,22 @@ function HistorySection() {
                   )}
                   <div>
                     <p className="font-medium text-sm">
-                      {run.result?.generated_title || run.result?.title || (run.task_type === "pitch" ? "Blog Post Idea" : "Blog Post Generation")}
+                      {run.result?.generated_title || run.result?.post_title || run.result?.title || run.meta?.filename || taskLabels[run.task_type] || run.task_type}
                     </p>
                     <p className="text-xs text-muted-foreground">
-                      {new Date(run.started_at).toLocaleDateString("en-US", {
-                        month: "short",
-                        day: "numeric",
-                        year: "numeric",
-                        hour: "2-digit",
-                        minute: "2-digit",
-                      })}
+                      <span className="font-medium">{taskLabels[run.task_type] || run.task_type}</span>
+                      {" — "}
+                      {new Date(run.started_at).toLocaleDateString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
                     </p>
                   </div>
                 </div>
                 <div className="flex items-center gap-3">
-                  <Badge
-                    variant={
-                      run.status === "completed" ? "default" : run.status === "failed" ? "destructive" : "secondary"
-                    }
-                  >
+                  <Badge variant={run.status === "completed" ? "default" : run.status === "failed" ? "destructive" : "secondary"}>
                     {run.status}
                   </Badge>
                   {run.result?.pr_url && (
                     <a href={run.result.pr_url} target="_blank" rel="noopener noreferrer">
-                      <Button variant="ghost" size="sm">
-                        <ExternalLink className="h-4 w-4" />
-                      </Button>
+                      <Button variant="ghost" size="sm"><ExternalLink className="h-4 w-4" /></Button>
                     </a>
                   )}
                 </div>

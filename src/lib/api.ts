@@ -62,20 +62,35 @@ export const searchConsoleApi = {
   disconnect: () => request("/search-console/disconnect", { method: "DELETE" }),
 };
 
-// Pipeline
-export const pipelineApi = {
-  pitch: () => request<{ task_id: number }>("/pipeline/pitch", { method: "POST" }),
-  approve: (data: { title: string; rationale?: string; sections?: string[]; notes?: string }) =>
-    request<{ task_id: number }>("/pipeline/approve", {
-      method: "POST",
-      body: JSON.stringify(data),
-    }),
-  history: () => request<PipelineHistoryItem[]>("/pipeline/history"),
+// Posts — improve existing + generate new
+export const postsApi = {
+  improve: {
+    analyze: (filename: string) =>
+      request<{ task_id: number }>("/posts/improve/analyze", {
+        method: "POST",
+        body: JSON.stringify({ filename }),
+      }),
+    apply: (filename: string, approved_findings: Finding[]) =>
+      request<{ task_id: number }>("/posts/improve/apply", {
+        method: "POST",
+        body: JSON.stringify({ filename, approved_findings }),
+      }),
+  },
+  generate: {
+    pitch: () => request<{ task_id: number }>("/posts/generate/pitch", { method: "POST" }),
+    create: (data: { title: string; rationale?: string; sections?: string[]; notes?: string }) =>
+      request<{ task_id: number }>("/posts/generate/create", {
+        method: "POST",
+        body: JSON.stringify(data),
+      }),
+  },
+  history: () => request<PostHistoryItem[]>("/posts/history"),
 };
 
 // Unified task system
 export const taskApi = {
   get: (taskId: number) => request<BackgroundTask>(`/tasks/${taskId}`),
+  dismiss: (taskId: number) => request(`/tasks/${taskId}/dismiss`, { method: "POST" }),
   streamUrl: (taskId: number) => `${API_BASE}/tasks/${taskId}/stream`,
   active: (taskType: string) => request<BackgroundTask | null>(`/tasks/active/${taskType}`),
   byType: (taskType: string) => request<BackgroundTask[]>(`/tasks/by-type/${taskType}`),
@@ -89,7 +104,16 @@ export interface User {
   created_at: string;
 }
 
+export interface ProductContext {
+  name: string;
+  description: string;
+  target_audience: string;
+  key_features: string[];
+  industry: string;
+}
+
 export interface RepoAnalysis {
+  product?: ProductContext;
   ssg: string;
   ssg_version?: string | null;
   ci_cd?: string;
@@ -165,7 +189,7 @@ export interface BackgroundTask {
   completed_at: string | null;
 }
 
-export interface PipelineHistoryItem {
+export interface PostHistoryItem {
   id: number;
   task_type: string;
   status: string;
@@ -173,6 +197,7 @@ export interface PipelineHistoryItem {
   result: Record<string, any> | null;
   error_message: string | null;
   activity_log: ActivityLogEntry[];
+  meta: Record<string, any>;
   started_at: string;
   completed_at: string | null;
 }
@@ -184,4 +209,28 @@ export interface BlogPitch {
   sections: string[];
   estimated_words: number;
   seo_keywords: string[];
+}
+
+export interface Finding {
+  category: "seo" | "aeo" | "content" | "technical";
+  severity: "high" | "medium" | "low";
+  issue: string;
+  suggestion: string;
+  current: string | null;
+  proposed: string | null;
+}
+
+export interface SearchPerformance {
+  page_url: string;
+  clicks: number;
+  impressions: number;
+  ctr: number;
+  position: number;
+  queries: Array<{
+    query: string;
+    clicks: number;
+    impressions: number;
+    ctr: number;
+    position: number;
+  }>;
 }
