@@ -85,6 +85,8 @@ export const postsApi = {
       }),
   },
   history: () => request<PostHistoryItem[]>("/posts/history"),
+  deleteHistoryItem: (taskId: number) => request(`/posts/history/${taskId}`, { method: "DELETE" }),
+  clearHistory: () => request<{ deleted: number }>("/posts/history", { method: "DELETE" }),
 };
 
 // Unified task system

@@ -1459,9 +1459,47 @@ function GenerateTab({ canOperate }: { canOperate: boolean }) {
 
 
 function HistorySection() {
+  const queryClient = useQueryClient();
   const { data: history, isLoading } = useQuery({
     queryKey: ["posts", "history"],
     queryFn: postsApi.history,
+  });
+
+  const [confirmDelete, setConfirmDelete] = useState<number | null>(null);
+  const [confirmClear, setConfirmClear] = useState(false);
+
+  // Auto-reset confirm states after 3 seconds
+  useEffect(() => {
+    if (confirmDelete !== null) {
+      const t = setTimeout(() => setConfirmDelete(null), 3000);
+      return () => clearTimeout(t);
+    }
+  }, [confirmDelete]);
+  useEffect(() => {
+    if (confirmClear) {
+      const t = setTimeout(() => setConfirmClear(false), 3000);
+      return () => clearTimeout(t);
+    }
+  }, [confirmClear]);
+
+  const deleteItem = useMutation({
+    mutationFn: (taskId: number) => postsApi.deleteHistoryItem(taskId),
+    onSuccess: () => {
+      setConfirmDelete(null);
+      queryClient.invalidateQueries({ queryKey: ["posts", "history"] });
+      toast.success("Deleted");
+    },
+    onError: (error: Error) => toast.error(error.message),
+  });
+
+  const clearAll = useMutation({
+    mutationFn: postsApi.clearHistory,
+    onSuccess: (data) => {
+      setConfirmClear(false);
+      queryClient.invalidateQueries({ queryKey: ["posts", "history"] });
+      toast.success(`Cleared ${data.deleted} items`);
+    },
+    onError: (error: Error) => toast.error(error.message),
   });
 
   const taskLabels: Record<string, string> = {
@@ -1473,7 +1511,21 @@ function HistorySection() {
 
   return (
     <div className="space-y-4">
-      <h2 className="text-xl font-semibold tracking-tight">History</h2>
+      <div className="flex items-center justify-between">
+        <h2 className="text-xl font-semibold tracking-tight">History</h2>
+        {history && history.length > 0 && (
+          confirmClear ? (
+            <Button variant="destructive" size="sm" onClick={() => clearAll.mutate()} disabled={clearAll.isPending} className="text-xs">
+              {clearAll.isPending ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : null}
+              Confirm clear all?
+            </Button>
+          ) : (
+            <Button variant="ghost" size="sm" onClick={() => setConfirmClear(true)} className="text-xs text-muted-foreground">
+              Clear all
+            </Button>
+          )
+        )}
+      </div>
 
       {isLoading ? (
         <div className="space-y-3">
@@ -1489,41 +1541,84 @@ function HistorySection() {
         </Card>
       ) : (
         <div className="space-y-3">
-          {history.map((run) => (
-            <Card key={run.id}>
-              <CardContent className="flex items-center justify-between py-4">
-                <div className="flex items-center gap-4">
-                  {run.status === "completed" ? (
-                    <CheckCircle2 className="h-5 w-5 text-green-600" />
-                  ) : run.status === "failed" ? (
-                    <XCircle className="h-5 w-5 text-destructive" />
-                  ) : (
-                    <Loader2 className="h-5 w-5 animate-spin text-primary" />
-                  )}
-                  <div>
-                    <p className="font-medium text-sm">
-                      {run.result?.generated_title || run.result?.post_title || run.result?.title || run.meta?.filename || taskLabels[run.task_type] || run.task_type}
-                    </p>
-                    <p className="text-xs text-muted-foreground">
-                      <span className="font-medium">{taskLabels[run.task_type] || run.task_type}</span>
-                      {" — "}
-                      {new Date(run.started_at).toLocaleDateString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
-                    </p>
+          {history.map((run) => {
+            const hasPr = !!run.result?.pr_url;
+            const isConfirming = confirmDelete === run.id;
+            const canDelete = run.status !== "running" && run.status !== "pending";
+
+            return (
+              <Card key={run.id}>
+                <CardContent className="flex items-center justify-between py-4">
+                  <div className="flex items-center gap-4">
+                    {run.status === "completed" ? (
+                      <CheckCircle2 className="h-5 w-5 text-green-600" />
+                    ) : run.status === "failed" ? (
+                      <XCircle className="h-5 w-5 text-destructive" />
+                    ) : (
+                      <Loader2 className="h-5 w-5 animate-spin text-primary" />
+                    )}
+                    <div>
+                      <p className="font-medium text-sm">
+                        {run.result?.generated_title || run.result?.post_title || run.result?.title || run.meta?.filename || taskLabels[run.task_type] || run.task_type}
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        <span className="font-medium">{taskLabels[run.task_type] || run.task_type}</span>
+                        {" — "}
+                        {new Date(run.started_at).toLocaleDateString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
+                      </p>
+                    </div>
                   </div>
-                </div>
-                <div className="flex items-center gap-3">
-                  <Badge variant={run.status === "completed" ? "default" : run.status === "failed" ? "destructive" : "secondary"}>
-                    {run.status}
-                  </Badge>
-                  {run.result?.pr_url && (
-                    <a href={run.result.pr_url} target="_blank" rel="noopener noreferrer">
-                      <Button variant="ghost" size="sm"><ExternalLink className="h-4 w-4" /></Button>
-                    </a>
-                  )}
-                </div>
-              </CardContent>
-            </Card>
-          ))}
+                  <div className="flex items-center gap-2">
+                    <Badge variant={run.status === "completed" ? "default" : run.status === "failed" ? "destructive" : "secondary"}>
+                      {run.status}
+                    </Badge>
+                    {hasPr && (
+                      <TooltipProvider>
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <a href={run.result!.pr_url} target="_blank" rel="noopener noreferrer">
+                              <Button variant="ghost" size="sm"><ExternalLink className="h-4 w-4" /></Button>
+                            </a>
+                          </TooltipTrigger>
+                          <TooltipContent><p>View pull request</p></TooltipContent>
+                        </Tooltip>
+                      </TooltipProvider>
+                    )}
+                    {canDelete && (
+                      isConfirming ? (
+                        <Button
+                          variant="destructive"
+                          size="sm"
+                          onClick={() => deleteItem.mutate(run.id)}
+                          disabled={deleteItem.isPending}
+                          className="text-xs"
+                        >
+                          {deleteItem.isPending ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : null}
+                          {hasPr ? "Close PR & delete?" : "Delete?"}
+                        </Button>
+                      ) : (
+                        <TooltipProvider>
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => setConfirmDelete(run.id)}
+                                className="text-muted-foreground hover:text-destructive"
+                              >
+                                <XCircle className="h-4 w-4" />
+                              </Button>
+                            </TooltipTrigger>
+                            <TooltipContent><p>{hasPr ? "Delete and close PR" : "Delete from history"}</p></TooltipContent>
+                          </Tooltip>
+                        </TooltipProvider>
+                      )
+                    )}
+                  </div>
+                </CardContent>
+              </Card>
+            );
+          })}
         </div>
       )}
     </div>
