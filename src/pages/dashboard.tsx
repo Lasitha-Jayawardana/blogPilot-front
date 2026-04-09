@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { githubApi, searchConsoleApi, postsApi, taskApi, type ActivityLogEntry, type GitHubConnection, type Finding } from "@/lib/api";
+import { githubApi, searchConsoleApi, postsApi, taskApi, type ActivityLogEntry, type GitHubConnection, type Finding, type Idea } from "@/lib/api";
 import { useTaskStream } from "@/hooks/use-task-stream";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -40,6 +40,7 @@ import {
   MessageSquare,
   RefreshCw,
   ShieldCheck,
+  BrainCircuit,
 } from "lucide-react";
 
 
@@ -108,7 +109,6 @@ function RepoSettings({ status }: { status: GitHubConnection }) {
         queryClient.setQueryData(["github", "status"], {
           ...previous,
           repo_default_branch: data.branch ?? previous.repo_default_branch,
-          content_directory: data.content_directory ?? previous.content_directory,
           analysis_verified: false,
         });
       }
@@ -157,21 +157,6 @@ function RepoSettings({ status }: { status: GitHubConnection }) {
         )}
       </div>
 
-      {/* Content directory */}
-      <div className="flex items-center gap-3">
-        <Label className="text-xs text-muted-foreground w-16 shrink-0">Content</Label>
-        <Input
-          defaultValue={status.content_directory || ""}
-          onBlur={(e) => {
-            const val = e.target.value.trim();
-            if (val !== status.content_directory) {
-              updateSettings.mutate({ content_directory: val });
-            }
-          }}
-          placeholder="e.g. content/posts"
-          className="h-8 text-xs font-mono max-w-[200px]"
-        />
-      </div>
     </div>
   );
 }
@@ -737,6 +722,33 @@ function RepoAnalysisSection() {
                 ))}
               </div>
             )}
+            {analysis.frontmatter.constant_fields && Object.keys(analysis.frontmatter.constant_fields).length > 0 && (
+              <div className="mt-2 pt-2 border-t space-y-1">
+                <p className="text-xs text-muted-foreground font-medium">Fixed values (same in all posts):</p>
+                {Object.entries(analysis.frontmatter.constant_fields).map(([key, val]) => (
+                  <p key={key} className="text-xs text-muted-foreground">
+                    <span className="font-mono font-medium">{key}</span>: &quot;{val as string}&quot;
+                  </p>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Body format */}
+        {analysis.body_format && (
+          <div className="rounded-lg border p-3 space-y-2">
+            <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Body Content Format</p>
+            <div className="space-y-1 text-sm">
+              <div><span className="text-muted-foreground">Format:</span> {analysis.body_format.type}</div>
+              {analysis.body_format.description && (
+                <div className="text-xs text-muted-foreground">{analysis.body_format.description}</div>
+              )}
+              <div className="grid grid-cols-2 gap-2 text-xs pt-1">
+                <div><span className="text-muted-foreground">Images:</span> {analysis.body_format.image_handling}</div>
+                <div><span className="text-muted-foreground">Internal links:</span> {analysis.body_format.internal_links}</div>
+              </div>
+            </div>
           </div>
         )}
 
@@ -1211,416 +1223,472 @@ function ImproveTab({ canOperate, existingPosts }: { canOperate: boolean; existi
 }
 
 
+type EditedPitch = { title: string; sections: string[]; rationale: string; notes: string; pitchId: number | null };
+
+type GenerateStage =
+  | { stage: "idle" }
+  | { stage: "pitching"; taskId: number }
+  | { stage: "reviewing"; idea: Idea | null; editedPitch: EditedPitch }
+  | { stage: "generating"; taskId: number; idea: Idea | null; editedPitch: EditedPitch }
+  | { stage: "published"; prUrl: string; title: string; idea: Idea | null }
+  | { stage: "failed"; error: string };
+
 function GenerateTab({ canOperate }: { canOperate: boolean }) {
   const queryClient = useQueryClient();
-  const [pitchTaskId, setPitchTaskId] = useState<number | null>(null);
-  const [genTaskId, setGenTaskId] = useState<number | null>(null);
-  const [editedPitch, setEditedPitch] = useState<{ title: string; sections: string[]; rationale: string; notes: string } | null>(null);
+  const [stage, setStage] = useState<GenerateStage>({ stage: "idle" });
+  const [expandedIdeaId, setExpandedIdeaId] = useState<number | null>(null);
 
+  const { data: ideas } = useQuery({ queryKey: ["posts", "ideas"], queryFn: postsApi.ideas.list, enabled: canOperate });
   const { data: history } = useQuery({ queryKey: ["posts", "history"], queryFn: postsApi.history });
 
-  useEffect(() => {
-    if (pitchTaskId || genTaskId) return;
-    if (!history?.length) return;
-
-    // Resume running tasks
-    const running = history.find((r) => r.status === "running" || r.status === "pending");
-    if (running) {
-      if (running.task_type === "generate_pitch") setPitchTaskId(running.id);
-      else if (running.task_type === "generate_create") setGenTaskId(running.id);
-      return;
-    }
-
-    // Resume most recent completed generation (show PR link)
-    const recentGen = history.find((r) => r.task_type === "generate_create" && r.status === "completed" && r.result?.pr_url);
-    if (recentGen) {
-      setGenTaskId(recentGen.id);
-      return;
-    }
-
-    // Resume pitch awaiting approval
-    const pitch = history.find((r) => r.task_type === "generate_pitch" && r.status === "completed" && r.result?.phase === "pitch");
-    if (pitch) {
-      setPitchTaskId(pitch.id);
-    }
-  }, [history, pitchTaskId, genTaskId]);
-
+  // Derive task IDs from stage — impossible to have mismatched IDs
+  const pitchTaskId = stage.stage === "pitching" ? stage.taskId : null;
+  const genTaskId = stage.stage === "generating" ? stage.taskId : null;
   const pitchStream = useTaskStream(pitchTaskId);
   const genStream = useTaskStream(genTaskId);
 
+  // Resume running tasks on mount
   useEffect(() => {
-    if (pitchStream.status === "completed" && pitchStream.result?.phase === "pitch" && !editedPitch) {
-      setEditedPitch({
-        title: pitchStream.result.title || "",
-        sections: pitchStream.result.sections || [],
-        rationale: pitchStream.result.rationale || "",
-        notes: "",
-      });
-      queryClient.invalidateQueries({ queryKey: ["posts", "history"] });
-    } else if (pitchStream.status === "failed") {
-      toast.error(pitchStream.errorMessage || "Failed to generate idea");
-      queryClient.invalidateQueries({ queryKey: ["posts", "history"] });
+    if (stage.stage !== "idle") return;
+    if (!history?.length) return;
+    const running = history.find((r) => (r.status === "running" || r.status === "pending") && (r.task_type === "generate_pitch" || r.task_type === "generate_create"));
+    if (running) {
+      if (running.task_type === "generate_pitch") {
+        setStage({ stage: "pitching", taskId: running.id });
+      } else {
+        setStage({ stage: "generating", taskId: running.id, idea: null, editedPitch: { title: running.meta?.approved_title || "", sections: [], rationale: "", notes: "", pitchId: null } });
+      }
     }
-  }, [pitchStream.status, pitchStream.result, pitchStream.errorMessage, editedPitch, queryClient]);
+  }, [history, stage.stage]);
 
+  // React to stream status changes — single effect handles all transitions
   useEffect(() => {
-    if (genStream.status === "completed") {
+    if (stage.stage === "pitching" && pitchStream.status === "completed" && pitchStream.result?.phase === "pitch") {
+      setStage({
+        stage: "reviewing",
+        idea: null,
+        editedPitch: {
+          title: pitchStream.result.title || "",
+          sections: pitchStream.result.sections || [],
+          rationale: pitchStream.result.rationale || "",
+          notes: "",
+          pitchId: stage.taskId,
+        },
+      });
+      queryClient.invalidateQueries({ queryKey: ["posts", "ideas"] });
+    } else if (stage.stage === "pitching" && pitchStream.status === "failed") {
+      setStage({ stage: "failed", error: pitchStream.errorMessage || "Failed to generate idea" });
+    } else if (stage.stage === "generating" && genStream.status === "completed" && genStream.result?.pr_url) {
+      setStage({
+        stage: "published",
+        prUrl: genStream.result.pr_url,
+        title: genStream.result.generated_title || stage.editedPitch.title,
+        idea: stage.idea,
+      });
       toast.success("Blog post published as PR!");
+      queryClient.invalidateQueries({ queryKey: ["posts", "ideas"] });
       queryClient.invalidateQueries({ queryKey: ["posts", "history"] });
-    } else if (genStream.status === "failed") {
-      toast.error(genStream.errorMessage || "Generation failed");
-      queryClient.invalidateQueries({ queryKey: ["posts", "history"] });
+    } else if (stage.stage === "generating" && genStream.status === "failed") {
+      setStage({ stage: "failed", error: genStream.errorMessage || "Generation failed" });
     }
-  }, [genStream.status, genStream.errorMessage, queryClient]);
+  }, [stage, pitchStream.status, pitchStream.result, pitchStream.errorMessage, genStream.status, genStream.result, genStream.errorMessage, queryClient]);
 
   const startPitch = useMutation({
     mutationFn: postsApi.generate.pitch,
-    onSuccess: (data) => { setPitchTaskId(data.task_id); setGenTaskId(null); setEditedPitch(null); },
+    onSuccess: (data) => { setStage({ stage: "pitching", taskId: data.task_id }); },
     onError: (error: Error) => toast.error(error.message),
   });
 
   const approvePitch = useMutation({
-    mutationFn: () => postsApi.generate.create(editedPitch!),
-    onSuccess: (data) => { setGenTaskId(data.task_id); toast.success("Generating full post and creating PR..."); },
-    onError: (error: Error) => toast.error(error.message),
-  });
-
-  const isPitching = pitchTaskId && pitchStream.status === "running";
-  const isPitchReady = pitchStream.status === "completed" && pitchStream.result?.phase === "pitch" && editedPitch;
-  const isGenerating = genTaskId && genStream.status === "running";
-  const isPublished = genStream.status === "completed" && genStream.result?.pr_url;
-
-  const handleReset = () => {
-    // Dismiss the completed pitch in backend so it won't be recovered
-    if (pitchTaskId && pitchStream.status === "completed") {
-      taskApi.dismiss(pitchTaskId).catch(() => {});
-    }
-    if (genTaskId && genStream.status === "completed") {
-      taskApi.dismiss(genTaskId).catch(() => {});
-    }
-    setPitchTaskId(null); setGenTaskId(null); setEditedPitch(null);
-    pitchStream.reset(); genStream.reset();
-    queryClient.invalidateQueries({ queryKey: ["posts", "history"] });
-  };
-
-  return (
-    <Card>
-      <CardContent className="pt-6">
-        {isPitching ? (
-          <div className="space-y-4">
-            <div className="flex items-center gap-3">
-              <Loader2 className="h-5 w-5 animate-spin text-primary" />
-              <span className="font-medium">Generating blog post idea...</span>
-              {pitchStream.isConnected && (
-                <Badge variant="outline" className="text-xs gap-1"><span className="h-1.5 w-1.5 rounded-full bg-green-500 animate-pulse" />Live</Badge>
-              )}
-            </div>
-            <ActivityLog entries={pitchStream.activityLog} />
-          </div>
-
-        ) : isPitchReady && !isGenerating && !isPublished ? (
-          <div className="space-y-5">
-            <div className="flex items-center gap-3">
-              <Sparkles className="h-5 w-5 text-primary" />
-              <div>
-                <p className="font-medium">Blog post idea — review before generating</p>
-                <p className="text-sm text-muted-foreground">Edit the title, sections, or add notes, then approve</p>
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <Label className="text-sm font-medium">Title</Label>
-              <Input value={editedPitch.title} onChange={(e) => setEditedPitch({ ...editedPitch, title: e.target.value })} />
-            </div>
-
-            {editedPitch.rationale && (
-              <div className="rounded-lg border bg-muted/30 p-3 text-sm">
-                <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-1">Why this topic</p>
-                <p>{editedPitch.rationale}</p>
-              </div>
-            )}
-
-            {pitchStream.result?.target_audience && (
-              <div className="rounded-lg border bg-muted/30 p-3 text-sm">
-                <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-1">Target audience</p>
-                <p>{pitchStream.result.target_audience}</p>
-              </div>
-            )}
-
-            <div className="space-y-2">
-              <Label className="text-sm font-medium">Sections / Outline</Label>
-              {editedPitch.sections.map((section, i) => (
-                <div key={i} className="flex gap-2 items-center">
-                  <span className="text-xs text-muted-foreground w-5 text-right shrink-0">{i + 1}.</span>
-                  <Input
-                    value={section}
-                    onChange={(e) => { const updated = [...editedPitch.sections]; updated[i] = e.target.value; setEditedPitch({ ...editedPitch, sections: updated }); }}
-                    className="text-sm"
-                  />
-                </div>
-              ))}
-              <Button variant="ghost" size="sm" onClick={() => setEditedPitch({ ...editedPitch, sections: [...editedPitch.sections, ""] })} className="text-xs">+ Add section</Button>
-            </div>
-
-            {(pitchStream.result?.seo_keywords as string[] | undefined)?.length ? (
-              <div className="flex flex-wrap gap-1.5">
-                <span className="text-xs text-muted-foreground mr-1">SEO keywords:</span>
-                {(pitchStream.result!.seo_keywords as string[]).map((kw: string) => (
-                  <Badge key={kw} variant="outline" className="text-xs">{kw}</Badge>
-                ))}
-              </div>
-            ) : null}
-
-            <div className="space-y-1.5">
-              <Label className="text-sm font-medium">Additional notes (optional)</Label>
-              <Textarea placeholder="Any specific instructions..." value={editedPitch.notes} onChange={(e) => setEditedPitch({ ...editedPitch, notes: e.target.value })} rows={2} className="text-sm" />
-            </div>
-
-            <div className="flex gap-3 pt-1">
-              <Button onClick={() => approvePitch.mutate()} disabled={approvePitch.isPending || !editedPitch.title}>
-                {approvePitch.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <CheckCircle2 className="mr-2 h-4 w-4" />}
-                Approve & Generate
-              </Button>
-              <Button variant="outline" onClick={() => startPitch.mutate()} disabled={startPitch.isPending}><RefreshCw className="mr-2 h-4 w-4" />New idea</Button>
-              <Button variant="ghost" onClick={handleReset}>Discard</Button>
-            </div>
-          </div>
-
-        ) : isGenerating ? (
-          <div className="space-y-4">
-            <div className="flex items-center gap-3">
-              <Loader2 className="h-5 w-5 animate-spin text-primary" />
-              <span className="font-medium">Writing full post & creating PR...</span>
-              {genStream.isConnected && (
-                <Badge variant="outline" className="text-xs gap-1"><span className="h-1.5 w-1.5 rounded-full bg-green-500 animate-pulse" />Live</Badge>
-              )}
-            </div>
-            <ActivityLog entries={genStream.activityLog} />
-          </div>
-
-        ) : isPublished ? (
-          <div className="space-y-4">
-            <div className="flex items-center gap-3">
-              <CheckCircle2 className="h-5 w-5 text-green-600" />
-              <div>
-                <p className="font-medium">Pull request created!</p>
-                <p className="text-sm text-muted-foreground">{genStream.result?.generated_title}</p>
-              </div>
-            </div>
-            {genStream.activityLog.length > 0 && <ActivityLog entries={genStream.activityLog} />}
-            <div className="flex gap-3">
-              <a href={genStream.result?.pr_url} target="_blank" rel="noopener noreferrer">
-                <Button><ExternalLink className="mr-2 h-4 w-4" />View Pull Request</Button>
-              </a>
-              <Button variant="outline" onClick={handleReset}>Generate another</Button>
-            </div>
-          </div>
-
-        ) : pitchStream.status === "failed" || genStream.status === "failed" ? (
-          <div className="space-y-4">
-            <div className="flex items-center gap-3">
-              <XCircle className="h-5 w-5 text-destructive" />
-              <div>
-                <p className="font-medium">Failed</p>
-                <p className="text-sm text-muted-foreground">{pitchStream.errorMessage || genStream.errorMessage}</p>
-              </div>
-            </div>
-            <Button variant="outline" onClick={handleReset}>Try again</Button>
-          </div>
-
-        ) : (
-          <div className="flex flex-col items-center gap-4 py-4">
-            <div className="text-center">
-              <Sparkles className="h-10 w-10 text-primary mx-auto mb-3" />
-              <p className="font-medium">Ready to generate a new blog post</p>
-              <p className="text-sm text-muted-foreground mt-1">BlogPilot will propose an idea for you to review, then generate the full post</p>
-            </div>
-            <TooltipProvider>
-              <Tooltip>
-                <TooltipTrigger>
-                  <span>
-                    <Button size="lg" onClick={() => startPitch.mutate()} disabled={!canOperate || startPitch.isPending}>
-                      {startPitch.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Sparkles className="mr-2 h-4 w-4" />}
-                      Generate Idea
-                    </Button>
-                  </span>
-                </TooltipTrigger>
-                {!canOperate && (
-                  <TooltipContent><p>Verify the repository analysis first</p></TooltipContent>
-                )}
-              </Tooltip>
-            </TooltipProvider>
-          </div>
-        )}
-      </CardContent>
-    </Card>
-  );
-}
-
-
-function HistorySection() {
-  const queryClient = useQueryClient();
-  const { data: history, isLoading } = useQuery({
-    queryKey: ["posts", "history"],
-    queryFn: postsApi.history,
-  });
-
-  const [confirmDelete, setConfirmDelete] = useState<number | null>(null);
-  const [confirmClear, setConfirmClear] = useState(false);
-
-  // Auto-reset confirm states after 3 seconds
-  useEffect(() => {
-    if (confirmDelete !== null) {
-      const t = setTimeout(() => setConfirmDelete(null), 3000);
-      return () => clearTimeout(t);
-    }
-  }, [confirmDelete]);
-  useEffect(() => {
-    if (confirmClear) {
-      const t = setTimeout(() => setConfirmClear(false), 3000);
-      return () => clearTimeout(t);
-    }
-  }, [confirmClear]);
-
-  const deleteItem = useMutation({
-    mutationFn: (taskId: number) => postsApi.deleteHistoryItem(taskId),
-    onSuccess: () => {
-      setConfirmDelete(null);
-      queryClient.invalidateQueries({ queryKey: ["posts", "history"] });
-      toast.success("Deleted");
+    mutationFn: () => {
+      if (stage.stage !== "reviewing") throw new Error("Not in reviewing stage");
+      return postsApi.generate.create({ ...stage.editedPitch, pitch_task_id: stage.editedPitch.pitchId ?? undefined });
     },
-    onError: (error: Error) => toast.error(error.message),
-  });
-
-  const clearAll = useMutation({
-    mutationFn: postsApi.clearHistory,
     onSuccess: (data) => {
-      setConfirmClear(false);
-      queryClient.invalidateQueries({ queryKey: ["posts", "history"] });
-      toast.success(`Cleared ${data.deleted} items`);
+      if (stage.stage === "reviewing") {
+        setStage({ stage: "generating", taskId: data.task_id, idea: stage.idea, editedPitch: stage.editedPitch });
+        toast.success("Generating full post...");
+      }
     },
     onError: (error: Error) => toast.error(error.message),
   });
 
-  const taskLabels: Record<string, string> = {
-    improve_analyze: "SEO Analysis",
-    improve_apply: "Improvements Applied",
-    generate_pitch: "Blog Post Idea",
-    generate_create: "Blog Post Generated",
+  const deleteIdea = useMutation({
+    mutationFn: (ideaId: number) => postsApi.ideas.delete(ideaId),
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["posts", "ideas"] }); queryClient.invalidateQueries({ queryKey: ["posts", "history"] }); toast.success("Idea and PRs deleted"); },
+  });
+
+  const closePr = useMutation({
+    mutationFn: (taskId: number) => postsApi.generations.closePr(taskId),
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["posts", "ideas"] }); toast.success("PR closed"); },
+  });
+
+  const deleteGen = useMutation({
+    mutationFn: (taskId: number) => postsApi.generations.delete(taskId),
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["posts", "ideas"] }); toast.success("Generation deleted"); },
+  });
+
+  const handleReset = () => { setStage({ stage: "idle" }); pitchStream.reset(); genStream.reset(); };
+
+  const handlePickIdea = (idea: Idea) => {
+    setStage({
+      stage: "reviewing",
+      idea,
+      editedPitch: { title: idea.title, sections: idea.sections || [], rationale: idea.rationale || "", notes: "", pitchId: idea.id },
+    });
+    pitchStream.reset(); genStream.reset();
   };
+
+  // Active workflow states
+  if (stage.stage !== "idle") {
+    return (
+      <Card>
+        <CardContent className="pt-6">
+          {stage.stage === "pitching" ? (
+            <div className="space-y-4">
+              <div className="flex items-center gap-3">
+                <Loader2 className="h-5 w-5 animate-spin text-primary" />
+                <span className="font-medium">Generating blog post idea...</span>
+                {pitchStream.isConnected && (
+                  <Badge variant="outline" className="text-xs gap-1"><span className="h-1.5 w-1.5 rounded-full bg-green-500 animate-pulse" />Live</Badge>
+                )}
+              </div>
+              <ActivityLog entries={pitchStream.activityLog} />
+            </div>
+
+          ) : stage.stage === "reviewing" ? (
+            <div className="space-y-5">
+              <div className="flex items-center gap-3">
+                <Sparkles className="h-5 w-5 text-primary" />
+                <div>
+                  <p className="font-medium">Blog post idea — review before generating</p>
+                  <p className="text-sm text-muted-foreground">Edit the title, sections, or add notes, then approve</p>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label className="text-sm font-medium">Title</Label>
+                <Input value={stage.editedPitch.title} onChange={(e) => setStage({ ...stage, editedPitch: { ...stage.editedPitch, title: e.target.value } })} />
+              </div>
+
+              {stage.editedPitch.rationale && (
+                <div className="rounded-lg border bg-muted/30 p-3 text-sm">
+                  <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-1">Why this topic</p>
+                  <p>{stage.editedPitch.rationale}</p>
+                </div>
+              )}
+
+              <div className="space-y-2">
+                <Label className="text-sm font-medium">Sections / Outline</Label>
+                {stage.editedPitch.sections.map((section, i) => (
+                  <div key={i} className="flex gap-2 items-center">
+                    <span className="text-xs text-muted-foreground w-5 text-right shrink-0">{i + 1}.</span>
+                    <Input value={section} onChange={(e) => { const updated = [...stage.editedPitch.sections]; updated[i] = e.target.value; setStage({ ...stage, editedPitch: { ...stage.editedPitch, sections: updated } }); }} className="text-sm" />
+                  </div>
+                ))}
+                <Button variant="ghost" size="sm" onClick={() => setStage({ ...stage, editedPitch: { ...stage.editedPitch, sections: [...stage.editedPitch.sections, ""] } })} className="text-xs">+ Add section</Button>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label className="text-sm font-medium">Additional notes (optional)</Label>
+                <Textarea placeholder="Any specific instructions..." value={stage.editedPitch.notes} onChange={(e) => setStage({ ...stage, editedPitch: { ...stage.editedPitch, notes: e.target.value } })} rows={2} className="text-sm" />
+              </div>
+
+              <div className="flex gap-3 pt-1">
+                <Button onClick={() => approvePitch.mutate()} disabled={approvePitch.isPending || !stage.editedPitch.title}>
+                  {approvePitch.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <CheckCircle2 className="mr-2 h-4 w-4" />}
+                  Approve & Generate
+                </Button>
+                <Button variant="outline" onClick={handleReset}>Back to ideas</Button>
+              </div>
+            </div>
+
+          ) : stage.stage === "generating" ? (
+            <div className="space-y-4">
+              <div className="flex items-center gap-3">
+                <Loader2 className="h-5 w-5 animate-spin text-primary" />
+                <span className="font-medium">Writing full post & creating PR...</span>
+                {genStream.isConnected && (
+                  <Badge variant="outline" className="text-xs gap-1"><span className="h-1.5 w-1.5 rounded-full bg-green-500 animate-pulse" />Live</Badge>
+                )}
+              </div>
+              <ActivityLog entries={genStream.activityLog} />
+            </div>
+
+          ) : stage.stage === "published" ? (
+            <div className="space-y-4">
+              <div className="flex items-center gap-3">
+                <CheckCircle2 className="h-5 w-5 text-green-600" />
+                <div>
+                  <p className="font-medium">Pull request created!</p>
+                  <p className="text-sm text-muted-foreground">{stage.title}</p>
+                </div>
+              </div>
+              {genStream.activityLog.length > 0 && <ActivityLog entries={genStream.activityLog} />}
+              <div className="flex gap-3">
+                <a href={stage.prUrl} target="_blank" rel="noopener noreferrer">
+                  <Button><ExternalLink className="mr-2 h-4 w-4" />View Pull Request</Button>
+                </a>
+                <Button variant="outline" onClick={handleReset}>Back to ideas</Button>
+              </div>
+            </div>
+
+          ) : stage.stage === "failed" ? (
+            <div className="space-y-4">
+              <div className="flex items-center gap-3">
+                <XCircle className="h-5 w-5 text-destructive" />
+                <div>
+                  <p className="font-medium">Failed</p>
+                  <p className="text-sm text-muted-foreground">{stage.error}</p>
+                </div>
+              </div>
+              <Button variant="outline" onClick={handleReset}>Back to ideas</Button>
+            </div>
+          ) : null}
+        </CardContent>
+      </Card>
+    );
+  }
+
+  // Ideas list — default view
+  const activeIdeas = (ideas || []).filter((i) => i.status === "active");
 
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
-        <h2 className="text-xl font-semibold tracking-tight">History</h2>
-        {history && history.length > 0 && (
-          confirmClear ? (
-            <Button variant="destructive" size="sm" onClick={() => clearAll.mutate()} disabled={clearAll.isPending} className="text-xs">
-              {clearAll.isPending ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : null}
-              Confirm clear all?
-            </Button>
-          ) : (
-            <Button variant="ghost" size="sm" onClick={() => setConfirmClear(true)} className="text-xs text-muted-foreground">
-              Clear all
-            </Button>
-          )
-        )}
+        <p className="text-sm text-muted-foreground">
+          {activeIdeas.length > 0 ? `${activeIdeas.length} idea${activeIdeas.length !== 1 ? "s" : ""}` : "No ideas yet"}
+        </p>
+        <TooltipProvider>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button onClick={() => startPitch.mutate()} disabled={!canOperate || startPitch.isPending}>
+                {startPitch.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Sparkles className="mr-2 h-4 w-4" />}
+                Generate New Idea
+              </Button>
+            </TooltipTrigger>
+            {!canOperate && <TooltipContent><p>Verify the repository analysis first</p></TooltipContent>}
+          </Tooltip>
+        </TooltipProvider>
       </div>
 
-      {isLoading ? (
-        <div className="space-y-3">
-          {Array.from({ length: 3 }).map((_, i) => (
-            <Skeleton key={i} className="h-16 w-full" />
-          ))}
-        </div>
-      ) : !history?.length ? (
+      {activeIdeas.length === 0 && !startPitch.isPending ? (
         <Card>
           <CardContent className="py-8 text-center text-muted-foreground">
-            No activity yet. Improve an existing post or generate a new one to get started.
+            <Sparkles className="h-8 w-8 mx-auto mb-3 text-muted-foreground/50" />
+            <p>No blog post ideas yet. Generate your first idea to get started.</p>
           </CardContent>
         </Card>
       ) : (
-        <div className="space-y-3">
-          {history.map((run) => {
-            const hasPr = !!run.result?.pr_url;
-            const isConfirming = confirmDelete === run.id;
-            const canDelete = run.status !== "running" && run.status !== "pending";
+        <div className="space-y-4">
+          {activeIdeas.map((idea) => {
+            const isExpanded = expandedIdeaId === idea.id;
 
             return (
-              <Card key={run.id}>
-                <CardContent className="flex items-center justify-between py-4">
-                  <div className="flex items-center gap-4">
-                    {run.status === "completed" ? (
-                      <CheckCircle2 className="h-5 w-5 text-green-600" />
-                    ) : run.status === "failed" ? (
-                      <XCircle className="h-5 w-5 text-destructive" />
-                    ) : (
-                      <Loader2 className="h-5 w-5 animate-spin text-primary" />
-                    )}
-                    <div>
-                      <p className="font-medium text-sm">
-                        {run.result?.generated_title || run.result?.post_title || run.result?.title || run.meta?.filename || taskLabels[run.task_type] || run.task_type}
-                      </p>
-                      <p className="text-xs text-muted-foreground">
-                        <span className="font-medium">{taskLabels[run.task_type] || run.task_type}</span>
-                        {" — "}
-                        {new Date(run.started_at).toLocaleDateString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
-                      </p>
+              <Card key={idea.id} className={isExpanded ? "border-primary/30" : ""}>
+                <CardHeader className="pb-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <button className="flex-1 min-w-0 text-left" onClick={() => setExpandedIdeaId(isExpanded ? null : idea.id)}>
+                      <div className="flex items-center gap-2">
+                        <Sparkles className="h-4 w-4 text-primary shrink-0" />
+                        <CardTitle className="text-sm">{idea.title}</CardTitle>
+                        <ArrowRight className={`h-3 w-3 text-muted-foreground transition-transform ${isExpanded ? "rotate-90" : ""}`} />
+                      </div>
+                      {!isExpanded && idea.rationale && (
+                        <CardDescription className="mt-1 line-clamp-2">{idea.rationale}</CardDescription>
+                      )}
+                    </button>
+                    <div className="flex gap-1 shrink-0">
+                      <Button size="sm" variant="outline" onClick={() => handlePickIdea(idea)}>
+                        Edit & Generate
+                      </Button>
+                      <Button size="sm" variant="ghost" className="text-destructive/60 hover:text-destructive" onClick={() => deleteIdea.mutate(idea.id)}>
+                        <XCircle className="h-4 w-4" />
+                      </Button>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <Badge variant={run.status === "completed" ? "default" : run.status === "failed" ? "destructive" : "secondary"}>
-                      {run.status}
-                    </Badge>
-                    {hasPr && (
-                      <TooltipProvider>
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <a href={run.result!.pr_url} target="_blank" rel="noopener noreferrer">
-                              <Button variant="ghost" size="sm"><ExternalLink className="h-4 w-4" /></Button>
-                            </a>
-                          </TooltipTrigger>
-                          <TooltipContent><p>View pull request</p></TooltipContent>
-                        </Tooltip>
-                      </TooltipProvider>
-                    )}
-                    {canDelete && (
-                      isConfirming ? (
-                        <Button
-                          variant="destructive"
-                          size="sm"
-                          onClick={() => deleteItem.mutate(run.id)}
-                          disabled={deleteItem.isPending}
-                          className="text-xs"
-                        >
-                          {deleteItem.isPending ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : null}
-                          {hasPr ? "Close PR & delete?" : "Delete?"}
-                        </Button>
-                      ) : (
-                        <TooltipProvider>
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => setConfirmDelete(run.id)}
-                                className="text-muted-foreground hover:text-destructive"
-                              >
-                                <XCircle className="h-4 w-4" />
-                              </Button>
-                            </TooltipTrigger>
-                            <TooltipContent><p>{hasPr ? "Delete and close PR" : "Delete from history"}</p></TooltipContent>
-                          </Tooltip>
-                        </TooltipProvider>
-                      )
+                  <div className="flex items-center gap-2 mt-2">
+                    {idea.seo_keywords?.slice(0, 3).map((kw) => (
+                      <Badge key={kw} variant="outline" className="text-[10px]">{kw}</Badge>
+                    ))}
+                    {idea.created_at && (
+                      <span className="text-[10px] text-muted-foreground ml-auto">
+                        {new Date(idea.created_at).toLocaleDateString("en-US", { month: "short", day: "numeric" })}
+                      </span>
                     )}
                   </div>
-                </CardContent>
+                </CardHeader>
+
+                {/* Expanded detail view */}
+                {isExpanded && (
+                  <CardContent className="pt-0 space-y-3">
+                    <div className="border-t pt-3 space-y-3">
+                      {idea.rationale && (
+                        <div className="rounded-lg border bg-muted/30 p-3 text-sm">
+                          <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-1">Why this topic</p>
+                          <p>{idea.rationale}</p>
+                        </div>
+                      )}
+                      {idea.target_audience && (
+                        <div className="rounded-lg border bg-muted/30 p-3 text-sm">
+                          <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-1">Target audience</p>
+                          <p>{idea.target_audience}</p>
+                        </div>
+                      )}
+                      {idea.sections && idea.sections.length > 0 && (
+                        <div className="space-y-1">
+                          <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Sections</p>
+                          {idea.sections.map((s, i) => (
+                            <div key={i} className="flex gap-2 text-sm">
+                              <span className="text-xs text-muted-foreground w-5 text-right shrink-0 mt-0.5">{i + 1}.</span>
+                              <span>{s}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {idea.seo_keywords && idea.seo_keywords.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          <span className="text-xs text-muted-foreground mr-1">All keywords:</span>
+                          {idea.seo_keywords.map((kw) => (
+                            <Badge key={kw} variant="outline" className="text-xs">{kw}</Badge>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </CardContent>
+                )}
+
+                {/* Generations — grouped under the idea */}
+                {idea.generations.length > 0 && (
+                  <CardContent className="pt-0">
+                    <div className="border-t pt-3 space-y-2">
+                      <p className="text-[10px] font-medium text-muted-foreground uppercase tracking-wider">
+                        Generated Posts ({idea.generations.length})
+                      </p>
+                      {idea.generations.map((gen) => (
+                        <div key={gen.id} className="flex items-center justify-between rounded-lg border bg-muted/30 px-3 py-2">
+                          <div className="flex items-center gap-2">
+                            {gen.status === "completed" && gen.pr_url && !gen.pr_closed ? (
+                              <CheckCircle2 className="h-4 w-4 text-green-600 shrink-0" />
+                            ) : gen.pr_closed || gen.status === "dismissed" ? (
+                              <XCircle className="h-4 w-4 text-muted-foreground shrink-0" />
+                            ) : gen.status === "failed" ? (
+                              <XCircle className="h-4 w-4 text-destructive shrink-0" />
+                            ) : gen.status === "running" || gen.status === "pending" ? (
+                              <Loader2 className="h-4 w-4 animate-spin text-primary shrink-0" />
+                            ) : (
+                              <XCircle className="h-4 w-4 text-muted-foreground shrink-0" />
+                            )}
+                            <div>
+                              <p className="text-xs font-medium">
+                                {gen.generated_title || "Blog Post"}
+                              </p>
+                              <p className="text-[10px] text-muted-foreground">
+                                {gen.pr_closed ? "PR closed" : gen.status === "dismissed" ? "Dismissed" : gen.status === "failed" ? "Failed" : gen.status === "completed" ? "PR open" : gen.status === "running" || gen.status === "pending" ? "Generating..." : gen.status}
+                                {gen.created_at && ` — ${new Date(gen.created_at).toLocaleDateString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}`}
+                              </p>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1">
+                            {gen.status === "completed" && gen.pr_url && !gen.pr_closed && (
+                              <>
+                                <a href={gen.pr_url} target="_blank" rel="noopener noreferrer">
+                                  <Button size="sm" variant="ghost" className="h-7 text-xs">
+                                    <ExternalLink className="h-3 w-3 mr-1" />PR
+                                  </Button>
+                                </a>
+                                <Button size="sm" variant="ghost" className="h-7 text-xs text-muted-foreground" onClick={() => closePr.mutate(gen.id)}>
+                                  Close PR
+                                </Button>
+                              </>
+                            )}
+                            <Button size="sm" variant="ghost" className="h-7 text-xs text-destructive/60 hover:text-destructive" onClick={() => deleteGen.mutate(gen.id)}>
+                              Delete
+                            </Button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </CardContent>
+                )}
               </Card>
             );
           })}
         </div>
       )}
+    </div>
+  );
+}
+
+
+function HistorySection() {
+  const { data: history, isLoading } = useQuery({
+    queryKey: ["posts", "history"],
+    queryFn: postsApi.history,
+  });
+
+  // Only show improve tasks in history — generate tasks are managed in Ideas view
+  const improveHistory = (history || []).filter((r) => r.task_type.startsWith("improve_"));
+
+  const taskLabels: Record<string, string> = {
+    improve_analyze: "SEO Analysis",
+    improve_apply: "Improvements Applied",
+  };
+
+  if (isLoading) {
+    return (
+      <div className="space-y-4">
+        <h2 className="text-xl font-semibold tracking-tight">Improvement History</h2>
+        <div className="space-y-3">
+          {Array.from({ length: 2 }).map((_, i) => <Skeleton key={i} className="h-16 w-full" />)}
+        </div>
+      </div>
+    );
+  }
+
+  if (!improveHistory.length) return null; // Don't show empty section
+
+  return (
+    <div className="space-y-4">
+      <h2 className="text-xl font-semibold tracking-tight">Improvement History</h2>
+      <div className="space-y-3">
+        {improveHistory.map((run) => (
+          <Card key={run.id}>
+            <CardContent className="flex items-center justify-between py-4">
+              <div className="flex items-center gap-4">
+                {run.status === "completed" ? (
+                  <CheckCircle2 className="h-5 w-5 text-green-600" />
+                ) : run.status === "failed" ? (
+                  <XCircle className="h-5 w-5 text-destructive" />
+                ) : (
+                  <Loader2 className="h-5 w-5 animate-spin text-primary" />
+                )}
+                <div>
+                  <p className="font-medium text-sm">
+                    {run.result?.post_title || run.meta?.filename || taskLabels[run.task_type] || run.task_type}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    <span className="font-medium">{taskLabels[run.task_type]}</span>
+                    {run.result?.changes_applied ? ` — ${run.result.changes_applied} changes` : ""}
+                    {" — "}
+                    {new Date(run.started_at).toLocaleDateString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <Badge variant={run.status === "completed" ? "default" : run.status === "failed" ? "destructive" : "secondary"}>
+                  {run.status}
+                </Badge>
+                {run.result?.pr_url && (
+                  <a href={run.result.pr_url} target="_blank" rel="noopener noreferrer">
+                    <Button variant="ghost" size="sm"><ExternalLink className="h-4 w-4" /></Button>
+                  </a>
+                )}
+              </div>
+            </CardContent>
+          </Card>
+        ))}
+      </div>
     </div>
   );
 }
@@ -1641,6 +1709,7 @@ function ActivityLog({ entries }: { entries: ActivityLogEntry[] }) {
     success: <CheckCircle2 className="h-3.5 w-3.5 text-green-600 shrink-0" />,
     warning: <AlertTriangle className="h-3.5 w-3.5 text-amber-500 shrink-0" />,
     tool: <Wrench className="h-3.5 w-3.5 text-violet-500 shrink-0" />,
+    thinking: <BrainCircuit className="h-3.5 w-3.5 text-muted-foreground/70 shrink-0" />,
   };
 
   return (
@@ -1662,7 +1731,12 @@ function ActivityLog({ entries }: { entries: ActivityLogEntry[] }) {
                 second: "2-digit",
               })}
             </span>
-            <span className={entry.type === "success" ? "text-green-700" : entry.type === "warning" ? "text-amber-700" : "text-foreground"}>
+            <span className={
+              entry.type === "success" ? "text-green-700 dark:text-green-400" :
+              entry.type === "warning" ? "text-amber-700 dark:text-amber-400" :
+              entry.type === "thinking" ? "text-muted-foreground italic" :
+              "text-foreground"
+            }>
               {entry.message}
             </span>
           </div>

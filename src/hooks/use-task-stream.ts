@@ -71,10 +71,15 @@ export function useTaskStream(taskId: number | null) {
 
       es.addEventListener("log", (e) => {
         const entry = JSON.parse(e.data) as ActivityLogEntry;
-        setState((s) => ({
-          ...s,
-          activityLog: [...s.activityLog, entry],
-        }));
+        setState((s) => {
+          // Deduplicate: skip if we already have an entry with this exact timestamp + message
+          // (happens when browser auto-reconnects SSE and server re-sends all entries)
+          const isDupe = s.activityLog.some(
+            (existing) => existing.timestamp === entry.timestamp && existing.message === entry.message
+          );
+          if (isDupe) return s;
+          return { ...s, activityLog: [...s.activityLog, entry] };
+        });
       });
 
       es.addEventListener("complete", (e) => {
@@ -91,19 +96,21 @@ export function useTaskStream(taskId: number | null) {
       });
 
       es.onerror = () => {
+        // Sync full state from server to catch up on any missed entries
         taskApi.get(taskId).then((task) => {
+          setState({
+            status: task.status,
+            currentStep: task.current_step,
+            result: task.result,
+            errorMessage: task.error_message,
+            activityLog: task.activity_log || [],
+            isConnected: task.status !== "completed" && task.status !== "failed",
+          });
           if (task.status === "completed" || task.status === "failed") {
-            setState({
-              status: task.status,
-              currentStep: task.current_step,
-              result: task.result,
-              errorMessage: task.error_message,
-              activityLog: task.activity_log || [],
-              isConnected: false,
-            });
             es.close();
             eventSourceRef.current = null;
           }
+          // If still running, browser auto-reconnects the EventSource
         }).catch(() => {});
       };
     }).catch(() => {});

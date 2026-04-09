@@ -38,7 +38,7 @@ export const githubApi = {
       body: JSON.stringify({ repo_full_name }),
     }),
   branches: () => request<Array<{ name: string; protected: boolean }>>("/github/branches"),
-  updateSettings: (data: { branch?: string; content_directory?: string }) =>
+  updateSettings: (data: { branch?: string }) =>
     request("/github/settings", { method: "POST", body: JSON.stringify(data) }),
   analyze: () => request<{ task_id: number }>("/github/analyze", { method: "POST" }),
   verifyAnalysis: (verified: boolean, user_instructions?: string | null) =>
@@ -78,24 +78,28 @@ export const postsApi = {
   },
   generate: {
     pitch: () => request<{ task_id: number }>("/posts/generate/pitch", { method: "POST" }),
-    create: (data: { title: string; rationale?: string; sections?: string[]; notes?: string }) =>
+    create: (data: { title: string; rationale?: string; sections?: string[]; notes?: string; pitch_task_id?: number }) =>
       request<{ task_id: number }>("/posts/generate/create", {
         method: "POST",
         body: JSON.stringify(data),
       }),
   },
+  ideas: {
+    list: () => request<Idea[]>("/posts/ideas"),
+    delete: (ideaId: number) => request(`/posts/ideas/${ideaId}/with-generations`, { method: "DELETE" }),
+  },
+  generations: {
+    closePr: (taskId: number) => request(`/posts/generations/${taskId}/close-pr`, { method: "POST" }),
+    delete: (taskId: number) => request(`/posts/generations/${taskId}`, { method: "DELETE" }),
+  },
   history: () => request<PostHistoryItem[]>("/posts/history"),
-  deleteHistoryItem: (taskId: number) => request(`/posts/history/${taskId}`, { method: "DELETE" }),
-  clearHistory: () => request<{ deleted: number }>("/posts/history", { method: "DELETE" }),
 };
 
 // Unified task system
 export const taskApi = {
   get: (taskId: number) => request<BackgroundTask>(`/tasks/${taskId}`),
-  dismiss: (taskId: number) => request(`/tasks/${taskId}/dismiss`, { method: "POST" }),
   streamUrl: (taskId: number) => `${API_BASE}/tasks/${taskId}/stream`,
   active: (taskType: string) => request<BackgroundTask | null>(`/tasks/active/${taskType}`),
-  byType: (taskType: string) => request<BackgroundTask[]>(`/tasks/by-type/${taskType}`),
 };
 
 // Types
@@ -124,6 +128,13 @@ export interface RepoAnalysis {
   frontmatter?: {
     required_fields?: string[];
     field_details?: Record<string, string>;
+    constant_fields?: Record<string, string>;
+  };
+  body_format?: {
+    type?: string;
+    description?: string;
+    image_handling?: string;
+    internal_links?: string;
   };
   writing_style?: {
     tone?: string;
@@ -175,7 +186,7 @@ export interface SearchConsoleSite {
 export interface ActivityLogEntry {
   timestamp: string;
   message: string;
-  type: "info" | "success" | "warning" | "tool";
+  type: "info" | "success" | "warning" | "tool" | "thinking";
 }
 
 export interface BackgroundTask {
@@ -211,6 +222,28 @@ export interface BlogPitch {
   sections: string[];
   estimated_words: number;
   seo_keywords: string[];
+}
+
+export interface IdeaGeneration {
+  id: number;
+  status: string;
+  pr_url: string | null;
+  pr_closed: boolean;
+  generated_title: string | null;
+  created_at: string | null;
+}
+
+export interface Idea {
+  id: number;
+  title: string;
+  rationale: string;
+  target_audience: string;
+  sections: string[];
+  seo_keywords: string[];
+  estimated_words: number | null;
+  status: "active" | "archived";
+  created_at: string | null;
+  generations: IdeaGeneration[];
 }
 
 export interface Finding {
