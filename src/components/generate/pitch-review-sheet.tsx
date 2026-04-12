@@ -1,0 +1,162 @@
+import { useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { postsApi, type Idea } from "@/lib/api";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Badge } from "@/components/ui/badge";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+  SheetFooter,
+} from "@/components/ui/sheet";
+import { Loader2, Sparkles, Plus, X } from "lucide-react";
+import { toast } from "sonner";
+
+interface Props {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  idea: Idea | null;
+}
+
+export function PitchReviewSheet({ open, onOpenChange, idea }: Props) {
+  const queryClient = useQueryClient();
+  const [title, setTitle] = useState(() => idea?.title || "");
+  const [sections, setSections] = useState<string[]>(() => idea?.sections || []);
+  const [notes, setNotes] = useState("");
+
+  const approve = useMutation({
+    mutationFn: () => {
+      if (!idea) throw new Error("No idea");
+      return postsApi.generate.create({
+        title,
+        rationale: idea.rationale,
+        sections,
+        notes,
+        pitch_task_id: idea.id,
+      });
+    },
+    onSuccess: () => {
+      toast.success("Generating full post...");
+      queryClient.invalidateQueries({ queryKey: ["posts", "ideas"] });
+      queryClient.invalidateQueries({ queryKey: ["posts", "history"] });
+      onOpenChange(false);
+    },
+    onError: (error: Error) => toast.error(error.message),
+  });
+
+  if (!idea) return null;
+
+  return (
+    <Sheet open={open} onOpenChange={onOpenChange}>
+      <SheetContent className="sm:max-w-xl w-full flex flex-col gap-0 p-0">
+        <SheetHeader className="px-6 pt-6 pb-4 border-b">
+          <div className="flex items-center gap-2">
+            <Sparkles className="h-5 w-5 text-primary" />
+            <SheetTitle className="text-base">Review & generate post</SheetTitle>
+          </div>
+          <SheetDescription className="text-xs">
+            Edit the title, sections, or add notes, then approve to generate the full post.
+          </SheetDescription>
+        </SheetHeader>
+
+        <div className="flex-1 overflow-y-auto px-6 py-4 space-y-5">
+          <div className="space-y-1.5">
+            <Label className="text-sm font-medium">Title</Label>
+            <Input value={title} onChange={(e) => setTitle(e.target.value)} />
+          </div>
+
+          {idea.rationale && (
+            <div className="rounded-lg border bg-muted/30 p-3 text-sm">
+              <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-1">
+                Why this topic
+              </p>
+              <p>{idea.rationale}</p>
+            </div>
+          )}
+
+          {idea.target_audience && (
+            <div className="rounded-lg border bg-muted/30 p-3 text-sm">
+              <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-1">
+                Target audience
+              </p>
+              <p>{idea.target_audience}</p>
+            </div>
+          )}
+
+          <div className="space-y-2">
+            <Label className="text-sm font-medium">Sections / Outline</Label>
+            {sections.map((section, i) => (
+              <div key={i} className="flex gap-2 items-center">
+                <span className="text-xs text-muted-foreground w-5 text-right shrink-0">{i + 1}.</span>
+                <Input
+                  value={section}
+                  onChange={(e) => {
+                    const updated = [...sections];
+                    updated[i] = e.target.value;
+                    setSections(updated);
+                  }}
+                  className="text-sm"
+                />
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-8 w-8 p-0 text-muted-foreground"
+                  onClick={() => setSections(sections.filter((_, idx) => idx !== i))}
+                  aria-label="Remove section"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </Button>
+              </div>
+            ))}
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setSections([...sections, ""])}
+              className="text-xs"
+            >
+              <Plus className="h-3 w-3 mr-1" /> Add section
+            </Button>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label className="text-sm font-medium">Additional notes (optional)</Label>
+            <Textarea
+              placeholder="Any specific instructions for generation..."
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              rows={3}
+              className="text-sm"
+            />
+          </div>
+
+          {idea.seo_keywords && idea.seo_keywords.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 pt-1">
+              <span className="text-xs text-muted-foreground mr-1">SEO keywords:</span>
+              {idea.seo_keywords.map((kw) => (
+                <Badge key={kw} variant="outline" className="text-[10px]">
+                  {kw}
+                </Badge>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <SheetFooter className="px-6 py-4 border-t">
+          <Button
+            onClick={() => approve.mutate()}
+            disabled={approve.isPending || !title.trim()}
+            className="w-full sm:w-auto"
+          >
+            {approve.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Sparkles className="mr-2 h-4 w-4" />}
+            Approve & Generate
+          </Button>
+        </SheetFooter>
+      </SheetContent>
+    </Sheet>
+  );
+}

@@ -70,10 +70,10 @@ export const postsApi = {
         method: "POST",
         body: JSON.stringify({ filename }),
       }),
-    apply: (filename: string, approved_findings: Finding[]) =>
+    apply: (filename: string, approved_findings: Finding[], analyze_task_id?: number) =>
       request<{ task_id: number }>("/posts/improve/apply", {
         method: "POST",
-        body: JSON.stringify({ filename, approved_findings }),
+        body: JSON.stringify({ filename, approved_findings, analyze_task_id }),
       }),
   },
   generate: {
@@ -231,6 +231,8 @@ export interface IdeaGeneration {
   pr_closed: boolean;
   generated_title: string | null;
   created_at: string | null;
+  activity_log: ActivityLogEntry[];
+  error_message: string | null;
 }
 
 export interface Idea {
@@ -243,6 +245,7 @@ export interface Idea {
   estimated_words: number | null;
   status: "active" | "archived";
   created_at: string | null;
+  activity_log: ActivityLogEntry[];
   generations: IdeaGeneration[];
 }
 
