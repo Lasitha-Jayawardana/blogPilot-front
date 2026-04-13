@@ -129,12 +129,26 @@ export interface RepoAnalysis {
     required_fields?: string[];
     field_details?: Record<string, string>;
     constant_fields?: Record<string, string>;
+    optional_fields?: string[];
   };
   body_format?: {
     type?: string;
     description?: string;
     image_handling?: string;
     internal_links?: string;
+  };
+  body_structure?: {
+    section_template?: string;
+    opening_pattern?: string;
+    closing_pattern?: string;
+    list_usage?: string;
+    image_placement?: string;
+    uses_callouts?: boolean;
+    uses_tables?: boolean;
+    uses_blockquotes?: boolean;
+    uses_faq_block?: boolean;
+    uses_cta_links?: boolean;
+    rich_components?: string[];
   };
   writing_style?: {
     tone?: string;
@@ -215,11 +229,27 @@ export interface PostHistoryItem {
   completed_at: string | null;
 }
 
+export interface SectionSpec {
+  heading: string;
+  kind: "prose" | "steps" | "table" | "checklist" | "faq" | "code" | "comparison" | "callout";
+  intent: string;
+}
+
+export interface ProductTieIn {
+  section_index: number;
+  angle: string;
+}
+
 export interface BlogPitch {
   title: string;
   rationale: string;
   target_audience: string;
+  archetype: string;
+  hook: string;
+  promise: string;
   sections: string[];
+  section_specs: SectionSpec[];
+  product_tie_in: ProductTieIn;
   estimated_words: number;
   seo_keywords: string[];
 }
@@ -240,7 +270,12 @@ export interface Idea {
   title: string;
   rationale: string;
   target_audience: string;
+  archetype: string;
+  hook: string;
+  promise: string;
   sections: string[];
+  section_specs: SectionSpec[];
+  product_tie_in: ProductTieIn;
   seo_keywords: string[];
   estimated_words: number | null;
   status: "active" | "archived";

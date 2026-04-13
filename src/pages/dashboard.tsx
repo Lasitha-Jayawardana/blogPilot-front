@@ -719,35 +719,95 @@ function RepoAnalysisSection() {
         </div>
 
         {/* Frontmatter fields */}
-        {analysis.frontmatter?.required_fields && (
-          <div className="rounded-lg border p-3 space-y-2">
-            <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Frontmatter Fields</p>
-            <div className="flex flex-wrap gap-1.5">
-              {analysis.frontmatter.required_fields.map((field: string) => (
-                <Badge key={field} variant="default" className="text-xs">{field}</Badge>
-              ))}
+        {analysis.frontmatter?.required_fields && (() => {
+          const fm = analysis.frontmatter;
+          const requiredFields = fm.required_fields ?? [];
+          const optionalFields = fm.optional_fields ?? [];
+          const fieldDetails = fm.field_details ?? {};
+          const requiredSet = new Set(requiredFields);
+          const optionalSet = new Set(optionalFields);
+          // Details that don't belong to either bucket (legacy analyses that
+          // documented optional fields inline in field_details without a
+          // separate optional_fields array)
+          const unbucketed = Object.entries(fieldDetails).filter(
+            ([k]) => !requiredSet.has(k) && !optionalSet.has(k)
+          );
+          return (
+            <div className="rounded-lg border p-3 space-y-3">
+              <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Frontmatter Fields</p>
+
+              {/* Required fields */}
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-medium text-muted-foreground">Required</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {requiredFields.map((field) => (
+                    <Badge key={field} variant="default" className="text-xs">{field}</Badge>
+                  ))}
+                </div>
+                {requiredFields.length > 0 && (
+                  <div className="space-y-0.5 pt-1">
+                    {requiredFields.map((key) => fieldDetails[key] && (
+                      <p key={key} className="text-xs text-muted-foreground">
+                        <span className="font-mono font-medium">{key}</span>: {fieldDetails[key]}
+                      </p>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Optional rich fields — these unlock frontend UI components */}
+              {optionalFields.length > 0 && (
+                <div className="space-y-1.5 pt-2 border-t">
+                  <div className="flex items-center gap-2">
+                    <p className="text-[11px] font-medium text-muted-foreground">Optional rich fields</p>
+                    <Badge variant="outline" className="text-[9px] px-1 py-0 h-4">
+                      unlocks UI components
+                    </Badge>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {optionalFields.map((field) => (
+                      <Badge key={field} variant="secondary" className="text-xs">{field}</Badge>
+                    ))}
+                  </div>
+                  <div className="space-y-0.5 pt-1">
+                    {optionalFields.map((key) => fieldDetails[key] && (
+                      <p key={key} className="text-xs text-muted-foreground">
+                        <span className="font-mono font-medium">{key}</span>: {fieldDetails[key]}
+                      </p>
+                    ))}
+                  </div>
+                  <p className="text-[11px] text-muted-foreground italic pt-0.5">
+                    Populating these in generated posts is the single biggest visual upgrade.
+                  </p>
+                </div>
+              )}
+
+              {/* Unbucketed legacy field details */}
+              {unbucketed.length > 0 && (
+                <div className="space-y-0.5 pt-2 border-t">
+                  <p className="text-[11px] font-medium text-muted-foreground">Other observed fields</p>
+                  {unbucketed.map(([key, val]) => (
+                    <p key={key} className="text-xs text-muted-foreground">
+                      <span className="font-mono font-medium">{key}</span>: {val as string}
+                    </p>
+                  ))}
+                </div>
+              )}
+
+              {/* Constant / fixed-value fields */}
+              {fm.constant_fields && Object.keys(fm.constant_fields).length > 0 && (
+                <div className="space-y-0.5 pt-2 border-t">
+                  <p className="text-[11px] font-medium text-muted-foreground">Fixed values (same in all posts)</p>
+                  {Object.entries(fm.constant_fields).map(([key, val]) => (
+                    <p key={key} className="text-xs text-muted-foreground">
+                      <span className="font-mono font-medium">{key}</span>: &quot;{val as string}&quot;
+                    </p>
+                  ))}
+                </div>
+              )}
             </div>
-            {analysis.frontmatter.field_details && (
-              <div className="mt-2 space-y-1">
-                {Object.entries(analysis.frontmatter.field_details).map(([key, val]) => (
-                  <p key={key} className="text-xs text-muted-foreground">
-                    <span className="font-mono font-medium">{key}</span>: {val as string}
-                  </p>
-                ))}
-              </div>
-            )}
-            {analysis.frontmatter.constant_fields && Object.keys(analysis.frontmatter.constant_fields).length > 0 && (
-              <div className="mt-2 pt-2 border-t space-y-1">
-                <p className="text-xs text-muted-foreground font-medium">Fixed values (same in all posts):</p>
-                {Object.entries(analysis.frontmatter.constant_fields).map(([key, val]) => (
-                  <p key={key} className="text-xs text-muted-foreground">
-                    <span className="font-mono font-medium">{key}</span>: &quot;{val as string}&quot;
-                  </p>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
+          );
+        })()}
 
         {/* Body format */}
         {analysis.body_format && (
@@ -765,6 +825,99 @@ function RepoAnalysisSection() {
             </div>
           </div>
         )}
+
+        {/* Structural fingerprint — observed visual rhythm of existing posts */}
+        {analysis.body_structure && (() => {
+          const bs = analysis.body_structure;
+          const hasSignal = Boolean(
+            bs.section_template || bs.opening_pattern || bs.closing_pattern ||
+            bs.list_usage || bs.image_placement ||
+            bs.uses_callouts || bs.uses_tables || bs.uses_blockquotes ||
+            bs.uses_faq_block || bs.uses_cta_links ||
+            (bs.rich_components && bs.rich_components.length > 0)
+          );
+          if (!hasSignal) return null;
+          const flags: Array<[string, boolean | undefined]> = [
+            ["callouts", bs.uses_callouts],
+            ["tables", bs.uses_tables],
+            ["blockquotes", bs.uses_blockquotes],
+            ["FAQ block", bs.uses_faq_block],
+            ["CTA links", bs.uses_cta_links],
+          ];
+          const activeFlags = flags.filter(([, v]) => v);
+          return (
+            <div className="rounded-lg border border-primary/20 bg-primary/5 p-3 space-y-3">
+              <div className="flex items-center gap-2">
+                <p className="text-xs font-medium text-primary uppercase tracking-wider">Structural Fingerprint</p>
+                <Badge variant="outline" className="text-[9px] px-1 py-0 h-4">
+                  drives visual rhythm of generated posts
+                </Badge>
+              </div>
+
+              {bs.section_template && (
+                <div>
+                  <p className="text-[11px] font-medium text-muted-foreground mb-0.5">Per-section template</p>
+                  <p className="text-xs leading-relaxed">{bs.section_template}</p>
+                </div>
+              )}
+
+              {bs.opening_pattern && (
+                <div>
+                  <p className="text-[11px] font-medium text-muted-foreground mb-0.5">Opening pattern</p>
+                  <p className="text-xs leading-relaxed">{bs.opening_pattern}</p>
+                </div>
+              )}
+
+              {bs.closing_pattern && (
+                <div>
+                  <p className="text-[11px] font-medium text-muted-foreground mb-0.5">Closing pattern</p>
+                  <p className="text-xs leading-relaxed">{bs.closing_pattern}</p>
+                </div>
+              )}
+
+              {(bs.list_usage || bs.image_placement) && (
+                <div className="grid grid-cols-2 gap-2 pt-1">
+                  {bs.list_usage && (
+                    <div>
+                      <p className="text-[11px] font-medium text-muted-foreground mb-0.5">List density</p>
+                      <Badge variant="secondary" className="text-[10px] capitalize">{bs.list_usage}</Badge>
+                    </div>
+                  )}
+                  {bs.image_placement && (
+                    <div>
+                      <p className="text-[11px] font-medium text-muted-foreground mb-0.5">Image placement</p>
+                      <Badge variant="secondary" className="text-[10px]">
+                        {bs.image_placement.replace(/_/g, " ")}
+                      </Badge>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {activeFlags.length > 0 && (
+                <div>
+                  <p className="text-[11px] font-medium text-muted-foreground mb-1">Uses</p>
+                  <div className="flex flex-wrap gap-1">
+                    {activeFlags.map(([label]) => (
+                      <Badge key={label} variant="outline" className="text-[10px]">{label}</Badge>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {bs.rich_components && bs.rich_components.length > 0 && (
+                <div>
+                  <p className="text-[11px] font-medium text-muted-foreground mb-1">Rich components observed</p>
+                  <div className="flex flex-wrap gap-1">
+                    {bs.rich_components.map((c) => (
+                      <Badge key={c} variant="secondary" className="text-[10px] font-mono">&lt;{c}/&gt;</Badge>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         {/* Writing style */}
         {analysis.writing_style && (

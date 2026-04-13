@@ -88,31 +88,86 @@ export function PitchReviewSheet({ open, onOpenChange, idea }: Props) {
             </div>
           )}
 
+          {(idea.archetype || idea.hook || idea.promise) && (
+            <div className="rounded-lg border bg-muted/30 p-3 space-y-3 text-sm">
+              <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                Strategic blueprint
+              </p>
+              {idea.archetype && (
+                <div className="flex items-center gap-2">
+                  <span className="text-xs text-muted-foreground">Archetype</span>
+                  <Badge variant="secondary" className="text-[10px] capitalize">
+                    {idea.archetype.replace(/_/g, " ")}
+                  </Badge>
+                </div>
+              )}
+              {idea.hook && (
+                <div>
+                  <p className="text-xs text-muted-foreground mb-1">Hook</p>
+                  <p className="text-sm leading-relaxed">{idea.hook}</p>
+                </div>
+              )}
+              {idea.promise && (
+                <div>
+                  <p className="text-xs text-muted-foreground mb-1">Promise to the reader</p>
+                  <p className="text-sm leading-relaxed">{idea.promise}</p>
+                </div>
+              )}
+              {idea.product_tie_in?.angle && (
+                <div className="border-t border-border pt-3">
+                  <p className="text-xs text-muted-foreground mb-1">
+                    Product moment
+                    {typeof idea.product_tie_in.section_index === "number" && (
+                      <> · section {idea.product_tie_in.section_index + 1}</>
+                    )}
+                  </p>
+                  <p className="text-sm leading-relaxed">{idea.product_tie_in.angle}</p>
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="space-y-2">
             <Label className="text-sm font-medium">Sections / Outline</Label>
-            {sections.map((section, i) => (
-              <div key={i} className="flex gap-2 items-center">
-                <span className="text-xs text-muted-foreground w-5 text-right shrink-0">{i + 1}.</span>
-                <Input
-                  value={section}
-                  onChange={(e) => {
-                    const updated = [...sections];
-                    updated[i] = e.target.value;
-                    setSections(updated);
-                  }}
-                  className="text-sm"
-                />
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-8 w-8 p-0 text-muted-foreground"
-                  onClick={() => setSections(sections.filter((_, idx) => idx !== i))}
-                  aria-label="Remove section"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </Button>
-              </div>
-            ))}
+            <p className="text-xs text-muted-foreground">
+              Each section's shape (prose, table, checklist, etc.) is set by the pitch agent and shown as a badge.
+            </p>
+            {sections.map((section, i) => {
+              const spec = idea.section_specs?.[i];
+              return (
+                <div key={i} className="space-y-1">
+                  <div className="flex gap-2 items-center">
+                    <span className="text-xs text-muted-foreground w-5 text-right shrink-0">{i + 1}.</span>
+                    <Input
+                      value={section}
+                      onChange={(e) => {
+                        const updated = [...sections];
+                        updated[i] = e.target.value;
+                        setSections(updated);
+                      }}
+                      className="text-sm"
+                    />
+                    {spec?.kind && (
+                      <Badge variant="outline" className="text-[10px] shrink-0">
+                        {spec.kind}
+                      </Badge>
+                    )}
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-8 w-8 p-0 text-muted-foreground"
+                      onClick={() => setSections(sections.filter((_, idx) => idx !== i))}
+                      aria-label="Remove section"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </Button>
+                  </div>
+                  {spec?.intent && (
+                    <p className="text-[11px] text-muted-foreground pl-7 leading-snug">{spec.intent}</p>
+                  )}
+                </div>
+              );
+            })}
             <Button
               variant="ghost"
               size="sm"
