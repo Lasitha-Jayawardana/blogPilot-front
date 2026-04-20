@@ -53,7 +53,7 @@ export function PitchReviewSheet({ open, onOpenChange, idea }: Props) {
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent className="sm:max-w-xl w-full flex flex-col gap-0 p-0">
+      <SheetContent className="w-full data-[side=right]:sm:max-w-2xl data-[side=right]:lg:max-w-3xl data-[side=right]:xl:max-w-4xl flex flex-col gap-0 p-0">
         <SheetHeader className="px-6 pt-6 pb-4 border-b">
           <div className="flex items-center gap-2">
             <Sparkles className="h-5 w-5 text-primary" />
@@ -67,7 +67,13 @@ export function PitchReviewSheet({ open, onOpenChange, idea }: Props) {
         <div className="flex-1 overflow-y-auto px-6 py-4 space-y-5">
           <div className="space-y-1.5">
             <Label className="text-sm font-medium">Title</Label>
-            <Input value={title} onChange={(e) => setTitle(e.target.value)} />
+            <Textarea
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              rows={2}
+              className="text-sm resize-none"
+              onFocus={(e) => e.currentTarget.setSelectionRange(0, 0)}
+            />
           </div>
 
           {idea.rationale && (

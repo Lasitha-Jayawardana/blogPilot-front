@@ -1,11 +1,13 @@
 import { useEffect } from "react";
-import { useQueryClient } from "@tanstack/react-query";
-import { type PostHistoryItem } from "@/lib/api";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { postsApi, type PostHistoryItem } from "@/lib/api";
 import { useTaskStream } from "@/hooks/use-task-stream";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { ActivityLog } from "@/components/activity-log";
-import { Loader2, Sparkles, XCircle } from "lucide-react";
+import { Loader2, Sparkles, Trash2, XCircle } from "lucide-react";
+import { toast } from "sonner";
 
 interface Props {
   pitchTask: PostHistoryItem;
@@ -18,6 +20,16 @@ export function PitchSessionCard({ pitchTask }: Props) {
 
   const status = stream.status || pitchTask.status;
   const log = stream.activityLog.length > 0 ? stream.activityLog : pitchTask.activity_log || [];
+
+  const deleteTask = useMutation({
+    mutationFn: () => postsApi.ideas.delete(pitchTask.id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["posts", "history"] });
+      queryClient.invalidateQueries({ queryKey: ["posts", "ideas"] });
+      toast.success("Removed");
+    },
+    onError: (err: Error) => toast.error(err.message || "Failed to delete"),
+  });
 
   useEffect(() => {
     if (stream.status === "completed") {
@@ -58,6 +70,18 @@ export function PitchSessionCard({ pitchTask }: Props) {
               <p className="text-xs text-destructive mt-1">{pitchTask.error_message}</p>
             )}
           </div>
+          {!active && (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="shrink-0 text-destructive/60 hover:text-destructive"
+              onClick={() => deleteTask.mutate()}
+              disabled={deleteTask.isPending}
+              aria-label="Delete"
+            >
+              <Trash2 className="h-4 w-4" />
+            </Button>
+          )}
         </div>
         {log.length > 0 && <ActivityLog entries={log} compact />}
       </CardContent>
