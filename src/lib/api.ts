@@ -150,6 +150,15 @@ export interface RepoAnalysis {
     uses_cta_links?: boolean;
     rich_components?: string[];
   };
+  markup_examples?: {
+    frontmatter?: string;
+    section_template?: string;
+    faq_block?: string;
+    table?: string;
+    callout?: string;
+    blockquote?: string;
+    cta_link?: string;
+  };
   writing_style?: {
     tone?: string;
     avg_word_count?: number;
@@ -250,6 +259,12 @@ export interface BlogPitch {
   sections: string[];
   section_specs: SectionSpec[];
   product_tie_in: ProductTieIn;
+  search_intent: string;
+  primary_keyword: string;
+  secondary_keywords: string[];
+  long_tail_variants: string[];
+  serp_feature_target: string;
+  aeo_angle: string;
   estimated_words: number;
   seo_keywords: string[];
 }
@@ -276,6 +291,12 @@ export interface Idea {
   sections: string[];
   section_specs: SectionSpec[];
   product_tie_in: ProductTieIn;
+  search_intent: string;
+  primary_keyword: string;
+  secondary_keywords: string[];
+  long_tail_variants: string[];
+  serp_feature_target: string;
+  aeo_angle: string;
   seo_keywords: string[];
   estimated_words: number | null;
   status: "active" | "archived";

@@ -127,6 +127,69 @@ export function PitchReviewSheet({ open, onOpenChange, idea }: Props) {
             </div>
           )}
 
+          {(idea.primary_keyword || idea.aeo_angle || idea.search_intent) && (
+            <div className="rounded-lg border bg-primary/5 p-3 space-y-3 text-sm">
+              <div className="flex items-center gap-2">
+                <p className="text-xs font-medium text-primary uppercase tracking-wider">
+                  SEO / AEO targets
+                </p>
+                <Badge variant="outline" className="text-[9px] px-1 py-0 h-4">
+                  pitch-driven
+                </Badge>
+              </div>
+              {idea.primary_keyword && (
+                <div>
+                  <p className="text-xs text-muted-foreground mb-1">Primary keyword</p>
+                  <Badge variant="default" className="text-xs font-mono">{idea.primary_keyword}</Badge>
+                </div>
+              )}
+              {idea.secondary_keywords && idea.secondary_keywords.length > 0 && (
+                <div>
+                  <p className="text-xs text-muted-foreground mb-1">Secondary keywords</p>
+                  <div className="flex flex-wrap gap-1">
+                    {idea.secondary_keywords.map((kw) => (
+                      <Badge key={kw} variant="secondary" className="text-[10px]">{kw}</Badge>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {idea.long_tail_variants && idea.long_tail_variants.length > 0 && (
+                <div>
+                  <p className="text-xs text-muted-foreground mb-1">Long-tail variants</p>
+                  <div className="flex flex-wrap gap-1">
+                    {idea.long_tail_variants.map((kw) => (
+                      <Badge key={kw} variant="outline" className="text-[10px]">{kw}</Badge>
+                    ))}
+                  </div>
+                </div>
+              )}
+              <div className="grid grid-cols-2 gap-2">
+                {idea.search_intent && (
+                  <div>
+                    <p className="text-xs text-muted-foreground mb-1">Search intent</p>
+                    <Badge variant="secondary" className="text-[10px] capitalize">
+                      {idea.search_intent}
+                    </Badge>
+                  </div>
+                )}
+                {idea.serp_feature_target && idea.serp_feature_target !== "none" && (
+                  <div>
+                    <p className="text-xs text-muted-foreground mb-1">SERP feature</p>
+                    <Badge variant="secondary" className="text-[10px]">
+                      {idea.serp_feature_target.replace(/_/g, " ")}
+                    </Badge>
+                  </div>
+                )}
+              </div>
+              {idea.aeo_angle && (
+                <div className="border-t border-border pt-3">
+                  <p className="text-xs text-muted-foreground mb-1">AEO citation angle</p>
+                  <p className="text-sm leading-relaxed">{idea.aeo_angle}</p>
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="space-y-2">
             <Label className="text-sm font-medium">Sections / Outline</Label>
             <p className="text-xs text-muted-foreground">

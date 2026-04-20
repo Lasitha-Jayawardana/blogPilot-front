@@ -919,6 +919,46 @@ function RepoAnalysisSection() {
           );
         })()}
 
+        {/* Markup primitive library — extracted real markup the writer composes from */}
+        {analysis.markup_examples && (() => {
+          const me = analysis.markup_examples;
+          if (!me.frontmatter && !me.section_template) return null;
+          const primitives: Array<[string, string | undefined]> = [
+            ["Frontmatter (real values)", me.frontmatter],
+            ["Section template (placeholder-filled)", me.section_template],
+            ["FAQ block", me.faq_block],
+            ["Table", me.table],
+            ["Callout", me.callout],
+            ["Blockquote", me.blockquote],
+            ["CTA link", me.cta_link],
+          ].filter(([, v]) => v && v.length > 0) as Array<[string, string]>;
+          return (
+            <div className="rounded-lg border p-3 space-y-3">
+              <div className="flex items-center gap-2">
+                <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Markup Primitive Library</p>
+                <Badge variant="outline" className="text-[9px] px-1 py-0 h-4">
+                  what the writer composes from
+                </Badge>
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                Real markup excerpts extracted from this repo. The writer agent uses these as templates — copying tags, classes, and attributes verbatim while substituting your own content for the bracketed placeholders.
+              </p>
+              <div className="space-y-2">
+                {primitives.map(([label, value]) => (
+                  <details key={label} className="rounded border bg-muted/20 px-2 py-1.5">
+                    <summary className="text-[11px] font-medium cursor-pointer text-muted-foreground hover:text-foreground">
+                      {label} <span className="text-[10px] opacity-60">({value.length} chars)</span>
+                    </summary>
+                    <pre className="text-[10px] mt-2 overflow-x-auto whitespace-pre-wrap font-mono leading-relaxed text-foreground/80">
+                      {value}
+                    </pre>
+                  </details>
+                ))}
+              </div>
+            </div>
+          );
+        })()}
+
         {/* Writing style */}
         {analysis.writing_style && (
           <div className="rounded-lg border p-3 space-y-2">
