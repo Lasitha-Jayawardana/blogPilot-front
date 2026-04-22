@@ -88,6 +88,13 @@ export const postsApi = {
     list: () => request<Idea[]>("/posts/ideas"),
     delete: (ideaId: number) => request(`/posts/ideas/${ideaId}/with-generations`, { method: "DELETE" }),
   },
+  chat: {
+    send: (message: string, generation_task_id: number, history?: Array<{ role: string; content: string }>) =>
+      request<{ task_id: number }>("/posts/chat", {
+        method: "POST",
+        body: JSON.stringify({ message, generation_task_id, history }),
+      }),
+  },
   generations: {
     closePr: (taskId: number) => request(`/posts/generations/${taskId}/close-pr`, { method: "POST" }),
     delete: (taskId: number) => request(`/posts/generations/${taskId}`, { method: "DELETE" }),

@@ -1,11 +1,12 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { postsApi, type IdeaGeneration } from "@/lib/api";
 import { useTaskStream } from "@/hooks/use-task-stream";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { ActivityLog } from "@/components/activity-log";
-import { CheckCircle2, XCircle, Loader2, ExternalLink } from "lucide-react";
+import { PostChat } from "@/components/generate/post-chat";
+import { CheckCircle2, XCircle, Loader2, ExternalLink, MessageSquare } from "lucide-react";
 import { toast } from "sonner";
 
 interface Props {
@@ -19,6 +20,7 @@ function formatTime(iso: string | null) {
 
 export function GenerationRow({ generation }: Props) {
   const queryClient = useQueryClient();
+  const [showChat, setShowChat] = useState(false);
 
   const active = generation.status === "running" || generation.status === "pending";
   const stream = useTaskStream(active ? generation.id : null);
@@ -93,6 +95,15 @@ export function GenerationRow({ generation }: Props) {
         <div className="flex items-center gap-1 shrink-0">
           {status === "completed" && generation.pr_url && !generation.pr_closed && (
             <>
+              <Button
+                size="sm"
+                variant={showChat ? "secondary" : "ghost"}
+                className="h-7 text-xs"
+                onClick={() => setShowChat(!showChat)}
+              >
+                <MessageSquare className="h-3 w-3 mr-1" />
+                Chat
+              </Button>
               <a href={generation.pr_url} target="_blank" rel="noopener noreferrer">
                 <Button size="sm" variant="ghost" className="h-7 text-xs">
                   <ExternalLink className="h-3 w-3 mr-1" />
@@ -132,6 +143,16 @@ export function GenerationRow({ generation }: Props) {
           collapsible
           defaultOpen={active}
         />
+      )}
+
+      {showChat && (
+        <div className="h-[400px]">
+          <PostChat
+            generationTaskId={generation.id}
+            postTitle={generation.generated_title || "Blog Post"}
+            onClose={() => setShowChat(false)}
+          />
+        </div>
       )}
     </div>
   );
