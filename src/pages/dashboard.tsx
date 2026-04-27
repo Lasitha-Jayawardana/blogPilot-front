@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { githubApi, searchConsoleApi, taskApi, type GitHubConnection } from "@/lib/api";
+import { githubApi, searchConsoleApi, taskApi, type GitHubConnection, type RepoAnalysis } from "@/lib/api";
 import { useTaskStream } from "@/hooks/use-task-stream";
 import { ImproveTab } from "@/components/improve/improve-tab";
 import { GenerateTab } from "@/components/generate/generate-tab";
@@ -523,6 +523,59 @@ function SearchConsoleCard() {
   );
 }
 
+// One-line summary derived from the analysis — replaces the agent-emitted
+// `summary` field that the new 3-phase analysis doesn't produce.
+function analysisSummary(a: RepoAnalysis): string {
+  const m = a.mechanism;
+  if (!m?.has_blog_system) return "No blog system detected.";
+  const parts: string[] = [];
+  if (m.ssg) parts.push(m.ssg);
+  if (m.language) parts.push(m.language);
+  parts.push(`${a.inventory?.length ?? 0} post${(a.inventory?.length ?? 0) === 1 ? "" : "s"}`);
+  if (m.content_directory) parts.push(`in ${m.content_directory}`);
+  return parts.join(" · ");
+}
+
+function FieldCell({ label, value, mono }: { label: string; value?: string | null; mono?: boolean }) {
+  return (
+    <div className="rounded-lg border p-3 space-y-1">
+      <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">{label}</p>
+      <p className={`text-sm font-medium ${mono ? "font-mono" : ""}`}>{value || "Not detected"}</p>
+    </div>
+  );
+}
+
+// Renders a {field: description} dictionary as chip + description rows.
+// Pass `label` to add a sectionheading; omit to render entries inline.
+function FieldList({
+  label,
+  entries,
+  variant,
+}: {
+  label?: string;
+  entries: [string, string][];
+  variant: "default" | "secondary";
+}) {
+  if (!entries.length) return null;
+  return (
+    <div className="space-y-1.5">
+      {label && <p className="text-[11px] font-medium text-muted-foreground">{label}</p>}
+      <div className="flex flex-wrap gap-1.5">
+        {entries.map(([key]) => (
+          <Badge key={key} variant={variant} className="text-xs">{key}</Badge>
+        ))}
+      </div>
+      <div className="space-y-0.5 pt-1">
+        {entries.map(([key, desc]) => desc && (
+          <p key={key} className="text-xs text-muted-foreground">
+            <span className="font-mono font-medium">{key}</span>: {desc}
+          </p>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function RepoAnalysisSection() {
   const queryClient = useQueryClient();
   const [instructions, setInstructions] = useState("");
@@ -620,8 +673,7 @@ function RepoAnalysisSection() {
           ) : (
             <div className="flex flex-col items-center gap-4 py-4">
               <p className="text-sm text-muted-foreground text-center max-w-md">
-                The AI agent will read your repository to understand your blog's technology, content structure,
-                frontmatter format, writing style, and deployment setup.
+                The AI agent will read your repository to understand your product, exactly how the blog publishes posts, and your existing post inventory.
               </p>
               <Button
                 onClick={() => analyzeMutation.mutate()}
@@ -679,12 +731,12 @@ function RepoAnalysisSection() {
           </div>
         </div>
         <CardDescription className={sectionExpanded ? "line-clamp-3" : "line-clamp-1"}>
-          {analysis.summary}
+          {analysisSummary(analysis)}
         </CardDescription>
       </CardHeader>
       {sectionExpanded && (
       <CardContent className="space-y-4">
-        {/* Product context */}
+        {/* Product — always shown */}
         {analysis.product && (
           <div className="rounded-lg border border-primary/20 bg-primary/5 p-3 space-y-1">
             <p className="text-xs font-medium text-primary uppercase tracking-wider">Product</p>
@@ -698,317 +750,161 @@ function RepoAnalysisSection() {
           </div>
         )}
 
-        {/* Key findings grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <div className="rounded-lg border p-3 space-y-1">
-            <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Technology</p>
-            <p className="text-sm font-medium">{analysis.ssg}{analysis.ssg_version ? ` (${analysis.ssg_version})` : ""}</p>
-          </div>
-          <div className="rounded-lg border p-3 space-y-1">
-            <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Content Directory</p>
-            <p className="text-sm font-medium font-mono">{analysis.content_directory || "Not detected"}</p>
-          </div>
-          <div className="rounded-lg border p-3 space-y-1">
-            <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">File Naming</p>
-            <p className="text-sm font-medium font-mono">{analysis.file_naming || "Not detected"}</p>
-          </div>
-          <div className="rounded-lg border p-3 space-y-1">
-            <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">CI/CD</p>
-            <p className="text-sm font-medium">{analysis.ci_cd || "Not detected"}</p>
-          </div>
-        </div>
-
-        {/* Frontmatter fields */}
-        {analysis.frontmatter?.required_fields && (() => {
-          const fm = analysis.frontmatter;
-          const requiredFields = fm.required_fields ?? [];
-          const optionalFields = fm.optional_fields ?? [];
-          const fieldDetails = fm.field_details ?? {};
-          const requiredSet = new Set(requiredFields);
-          const optionalSet = new Set(optionalFields);
-          // Details that don't belong to either bucket (legacy analyses that
-          // documented optional fields inline in field_details without a
-          // separate optional_fields array)
-          const unbucketed = Object.entries(fieldDetails).filter(
-            ([k]) => !requiredSet.has(k) && !optionalSet.has(k)
-          );
-          return (
-            <div className="rounded-lg border p-3 space-y-3">
-              <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Frontmatter Fields</p>
-
-              {/* Required fields */}
-              <div className="space-y-1.5">
-                <p className="text-[11px] font-medium text-muted-foreground">Required</p>
-                <div className="flex flex-wrap gap-1.5">
-                  {requiredFields.map((field) => (
-                    <Badge key={field} variant="default" className="text-xs">{field}</Badge>
-                  ))}
-                </div>
-                {requiredFields.length > 0 && (
-                  <div className="space-y-0.5 pt-1">
-                    {requiredFields.map((key) => fieldDetails[key] && (
-                      <p key={key} className="text-xs text-muted-foreground">
-                        <span className="font-mono font-medium">{key}</span>: {fieldDetails[key]}
-                      </p>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* Optional rich fields — these unlock frontend UI components */}
-              {optionalFields.length > 0 && (
-                <div className="space-y-1.5 pt-2 border-t">
-                  <div className="flex items-center gap-2">
-                    <p className="text-[11px] font-medium text-muted-foreground">Optional rich fields</p>
-                    <Badge variant="outline" className="text-[9px] px-1 py-0 h-4">
-                      unlocks UI components
-                    </Badge>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {optionalFields.map((field) => (
-                      <Badge key={field} variant="secondary" className="text-xs">{field}</Badge>
-                    ))}
-                  </div>
-                  <div className="space-y-0.5 pt-1">
-                    {optionalFields.map((key) => fieldDetails[key] && (
-                      <p key={key} className="text-xs text-muted-foreground">
-                        <span className="font-mono font-medium">{key}</span>: {fieldDetails[key]}
-                      </p>
-                    ))}
-                  </div>
-                  <p className="text-[11px] text-muted-foreground italic pt-0.5">
-                    Populating these in generated posts is the single biggest visual upgrade.
-                  </p>
-                </div>
-              )}
-
-              {/* Unbucketed legacy field details */}
-              {unbucketed.length > 0 && (
-                <div className="space-y-0.5 pt-2 border-t">
-                  <p className="text-[11px] font-medium text-muted-foreground">Other observed fields</p>
-                  {unbucketed.map(([key, val]) => (
-                    <p key={key} className="text-xs text-muted-foreground">
-                      <span className="font-mono font-medium">{key}</span>: {val as string}
-                    </p>
-                  ))}
-                </div>
-              )}
-
-              {/* Constant / fixed-value fields */}
-              {fm.constant_fields && Object.keys(fm.constant_fields).length > 0 && (
-                <div className="space-y-0.5 pt-2 border-t">
-                  <p className="text-[11px] font-medium text-muted-foreground">Fixed values (same in all posts)</p>
-                  {Object.entries(fm.constant_fields).map(([key, val]) => (
-                    <p key={key} className="text-xs text-muted-foreground">
-                      <span className="font-mono font-medium">{key}</span>: &quot;{val as string}&quot;
-                    </p>
-                  ))}
-                </div>
-              )}
-            </div>
-          );
-        })()}
-
-        {/* Body format */}
-        {analysis.body_format && (
-          <div className="rounded-lg border p-3 space-y-2">
-            <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Body Content Format</p>
-            <div className="space-y-1 text-sm">
-              <div><span className="text-muted-foreground">Format:</span> {analysis.body_format.type}</div>
-              {analysis.body_format.description && (
-                <div className="text-xs text-muted-foreground">{analysis.body_format.description}</div>
-              )}
-              <div className="grid grid-cols-2 gap-2 text-xs pt-1">
-                <div><span className="text-muted-foreground">Images:</span> {analysis.body_format.image_handling}</div>
-                <div><span className="text-muted-foreground">Internal links:</span> {analysis.body_format.internal_links}</div>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Structural fingerprint — observed visual rhythm of existing posts */}
-        {analysis.body_structure && (() => {
-          const bs = analysis.body_structure;
-          const hasSignal = Boolean(
-            bs.section_template || bs.opening_pattern || bs.closing_pattern ||
-            bs.list_usage || bs.image_placement ||
-            bs.uses_callouts || bs.uses_tables || bs.uses_blockquotes ||
-            bs.uses_faq_block || bs.uses_cta_links ||
-            (bs.rich_components && bs.rich_components.length > 0)
-          );
-          if (!hasSignal) return null;
-          const flags: Array<[string, boolean | undefined]> = [
-            ["callouts", bs.uses_callouts],
-            ["tables", bs.uses_tables],
-            ["blockquotes", bs.uses_blockquotes],
-            ["FAQ block", bs.uses_faq_block],
-            ["CTA links", bs.uses_cta_links],
-          ];
-          const activeFlags = flags.filter(([, v]) => v);
-          return (
-            <div className="rounded-lg border border-primary/20 bg-primary/5 p-3 space-y-3">
-              <div className="flex items-center gap-2">
-                <p className="text-xs font-medium text-primary uppercase tracking-wider">Structural Fingerprint</p>
-                <Badge variant="outline" className="text-[9px] px-1 py-0 h-4">
-                  drives visual rhythm of generated posts
-                </Badge>
-              </div>
-
-              {bs.section_template && (
-                <div>
-                  <p className="text-[11px] font-medium text-muted-foreground mb-0.5">Per-section template</p>
-                  <p className="text-xs leading-relaxed">{bs.section_template}</p>
-                </div>
-              )}
-
-              {bs.opening_pattern && (
-                <div>
-                  <p className="text-[11px] font-medium text-muted-foreground mb-0.5">Opening pattern</p>
-                  <p className="text-xs leading-relaxed">{bs.opening_pattern}</p>
-                </div>
-              )}
-
-              {bs.closing_pattern && (
-                <div>
-                  <p className="text-[11px] font-medium text-muted-foreground mb-0.5">Closing pattern</p>
-                  <p className="text-xs leading-relaxed">{bs.closing_pattern}</p>
-                </div>
-              )}
-
-              {(bs.list_usage || bs.image_placement) && (
-                <div className="grid grid-cols-2 gap-2 pt-1">
-                  {bs.list_usage && (
-                    <div>
-                      <p className="text-[11px] font-medium text-muted-foreground mb-0.5">List density</p>
-                      <Badge variant="secondary" className="text-[10px] capitalize">{bs.list_usage}</Badge>
-                    </div>
-                  )}
-                  {bs.image_placement && (
-                    <div>
-                      <p className="text-[11px] font-medium text-muted-foreground mb-0.5">Image placement</p>
-                      <Badge variant="secondary" className="text-[10px]">
-                        {bs.image_placement.replace(/_/g, " ")}
-                      </Badge>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {activeFlags.length > 0 && (
-                <div>
-                  <p className="text-[11px] font-medium text-muted-foreground mb-1">Uses</p>
-                  <div className="flex flex-wrap gap-1">
-                    {activeFlags.map(([label]) => (
-                      <Badge key={label} variant="outline" className="text-[10px]">{label}</Badge>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {bs.rich_components && bs.rich_components.length > 0 && (
-                <div>
-                  <p className="text-[11px] font-medium text-muted-foreground mb-1">Rich components observed</p>
-                  <div className="flex flex-wrap gap-1">
-                    {bs.rich_components.map((c) => (
-                      <Badge key={c} variant="secondary" className="text-[10px] font-mono">&lt;{c}/&gt;</Badge>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          );
-        })()}
-
-        {/* Markup primitive library — extracted real markup the writer composes from */}
-        {analysis.markup_examples && (() => {
-          const me = analysis.markup_examples;
-          if (!me.frontmatter && !me.section_template) return null;
-          const primitives: Array<[string, string | undefined]> = [
-            ["Frontmatter (real values)", me.frontmatter],
-            ["Section template (placeholder-filled)", me.section_template],
-            ["FAQ block", me.faq_block],
-            ["Table", me.table],
-            ["Callout", me.callout],
-            ["Blockquote", me.blockquote],
-            ["CTA link", me.cta_link],
-          ].filter(([, v]) => v && v.length > 0) as Array<[string, string]>;
-          return (
-            <div className="rounded-lg border p-3 space-y-3">
-              <div className="flex items-center gap-2">
-                <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Markup Primitive Library</p>
-                <Badge variant="outline" className="text-[9px] px-1 py-0 h-4">
-                  what the writer composes from
-                </Badge>
-              </div>
-              <p className="text-[11px] text-muted-foreground">
-                Real markup excerpts extracted from this repo. The writer agent uses these as templates — copying tags, classes, and attributes verbatim while substituting your own content for the bracketed placeholders.
-              </p>
-              <div className="space-y-2">
-                {primitives.map(([label, value]) => (
-                  <details key={label} className="rounded border bg-muted/20 px-2 py-1.5">
-                    <summary className="text-[11px] font-medium cursor-pointer text-muted-foreground hover:text-foreground">
-                      {label} <span className="text-[10px] opacity-60">({value.length} chars)</span>
-                    </summary>
-                    <pre className="text-[10px] mt-2 overflow-x-auto whitespace-pre-wrap font-mono leading-relaxed text-foreground/80">
-                      {value}
-                    </pre>
-                  </details>
-                ))}
-              </div>
-            </div>
-          );
-        })()}
-
-        {/* Writing style */}
-        {analysis.writing_style && (
-          <div className="rounded-lg border p-3 space-y-2">
-            <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Writing Style</p>
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-sm">
-              {analysis.writing_style.tone && (
-                <div><span className="text-muted-foreground">Tone:</span> {analysis.writing_style.tone}</div>
-              )}
-              {analysis.writing_style.avg_word_count && (
-                <div><span className="text-muted-foreground">Avg length:</span> ~{analysis.writing_style.avg_word_count} words</div>
-              )}
-              {analysis.writing_style.uses_code_blocks !== undefined && (
-                <div><span className="text-muted-foreground">Code blocks:</span> {analysis.writing_style.uses_code_blocks ? "Yes" : "No"}</div>
-              )}
-              {analysis.writing_style.uses_images !== undefined && (
-                <div><span className="text-muted-foreground">Images:</span> {analysis.writing_style.uses_images ? "Yes" : "No"}</div>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* Existing posts */}
-        {analysis.existing_posts && analysis.existing_posts.length > 0 && (
-          <div className="rounded-lg border p-3 space-y-2">
-            <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-              Existing Blog Posts ({analysis.existing_posts.length})
-            </p>
-            {analysis.existing_posts.map((post, i) => (
-              <div key={i} className="flex items-center gap-2 text-xs">
-                <FileText className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-                <span className="font-medium">{post.title}</span>
-                <span className="text-muted-foreground font-mono">({post.filename})</span>
-              </div>
-            ))}
-          </div>
-        )}
-
-        {/* Warnings */}
-        {analysis.warnings && analysis.warnings.length > 0 && (
+        {/* No-blog-system case — short-circuit with a clear notice */}
+        {!analysis.mechanism?.has_blog_system && (
           <Alert>
             <AlertTriangle className="h-4 w-4" />
             <AlertDescription>
-              <ul className="list-disc pl-4 space-y-1 text-sm">
-                {analysis.warnings.map((w, i) => (
-                  <li key={i}>{w}</li>
-                ))}
-              </ul>
+              No blog system detected in this repository.
+              {analysis.mechanism?.language ? ` Detected primary language: ${analysis.mechanism.language}.` : ""} Connect a repository with a static-site-generator blog (Hugo, Astro, Next.js, Jekyll, etc.) to enable post generation.
             </AlertDescription>
           </Alert>
         )}
+
+        {analysis.mechanism?.has_blog_system && (() => {
+          const m = analysis.mechanism;
+          const inventory = analysis.inventory ?? [];
+          return (
+            <>
+              {/* Tech stack */}
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                <FieldCell label="Technology" value={m.ssg ? `${m.ssg}${m.ssg_version ? ` (${m.ssg_version})` : ""}` : null} />
+                <FieldCell label="Language" value={m.language} />
+                <FieldCell label="Body Format" value={m.body_format} mono />
+                <FieldCell label="CI/CD" value={m.ci_cd} />
+              </div>
+
+              {/* Content layout */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <FieldCell label="Content Directory" value={m.content_directory} mono />
+                <FieldCell label="File Naming" value={m.file_naming} mono />
+                <FieldCell label="Internal Link Pattern" value={m.internal_link_pattern} mono />
+              </div>
+
+              {/* Frontmatter schema */}
+              {m.frontmatter_schema && (() => {
+                const fs = m.frontmatter_schema;
+                const required = Object.entries(fs.required ?? {});
+                const optional = Object.entries(fs.optional ?? {});
+                const constants = Object.entries(fs.constants ?? {});
+                if (!required.length && !optional.length && !constants.length) return null;
+                return (
+                  <div className="rounded-lg border p-3 space-y-3">
+                    <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Frontmatter Schema</p>
+
+                    {required.length > 0 && (
+                      <FieldList label="Required" entries={required} variant="default" />
+                    )}
+
+                    {optional.length > 0 && (
+                      <div className="space-y-1.5 pt-2 border-t">
+                        <div className="flex items-center gap-2">
+                          <p className="text-[11px] font-medium text-muted-foreground">Optional</p>
+                          <Badge variant="outline" className="text-[9px] px-1 py-0 h-4">
+                            unlocks UI components
+                          </Badge>
+                        </div>
+                        <FieldList entries={optional} variant="secondary" />
+                        <p className="text-[11px] text-muted-foreground italic pt-0.5">
+                          Populating these in generated posts is the single biggest visual upgrade.
+                        </p>
+                      </div>
+                    )}
+
+                    {constants.length > 0 && (
+                      <div className="space-y-0.5 pt-2 border-t">
+                        <p className="text-[11px] font-medium text-muted-foreground">Fixed values (same in every post)</p>
+                        {constants.map(([key, val]) => (
+                          <p key={key} className="text-xs text-muted-foreground">
+                            <span className="font-mono font-medium">{key}</span>: &quot;{val}&quot;
+                          </p>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {/* Image system — local-first */}
+              {m.image_system && (m.image_system.local_image_dir || m.image_system.markup_template) && (
+                <div className="rounded-lg border p-3 space-y-2">
+                  <div className="flex items-center gap-2">
+                    <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Image System</p>
+                    <Badge variant="outline" className="text-[9px] px-1 py-0 h-4">images committed locally</Badge>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-2 text-xs">
+                    <div>
+                      <span className="text-muted-foreground">Commit to:</span>{" "}
+                      <span className="font-mono">{m.image_system.local_image_dir || "—"}</span>
+                    </div>
+                    <div>
+                      <span className="text-muted-foreground">Served at:</span>{" "}
+                      <span className="font-mono">{m.image_system.local_url_prefix || "—"}</span>
+                    </div>
+                    {m.image_system.frontmatter_image_field && m.image_system.frontmatter_image_field !== "null" && (
+                      <div>
+                        <span className="text-muted-foreground">Frontmatter field:</span>{" "}
+                        <span className="font-mono">{m.image_system.frontmatter_image_field}</span>
+                      </div>
+                    )}
+                  </div>
+                  {m.image_system.markup_template && (
+                    <details className="rounded border bg-muted/20 px-2 py-1.5">
+                      <summary className="text-[11px] font-medium cursor-pointer text-muted-foreground hover:text-foreground">
+                        Image markup template
+                      </summary>
+                      <pre className="text-[10px] mt-2 overflow-x-auto whitespace-pre-wrap font-mono leading-relaxed text-foreground/80">
+                        {m.image_system.markup_template}
+                      </pre>
+                    </details>
+                  )}
+                </div>
+              )}
+
+              {/* What the layout adds around posts */}
+              {m.wrapping_components && (
+                <div className="rounded-lg border p-3 space-y-1">
+                  <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Layout adds around posts</p>
+                  <p className="text-[11px] text-muted-foreground">
+                    These render automatically — generated posts won't duplicate them.
+                  </p>
+                  <p className="text-sm pt-1">{m.wrapping_components}</p>
+                </div>
+              )}
+
+              {/* How a new post is added — collapsible to reduce noise */}
+              {m.how_to_create_new_post && (
+                <details className="rounded-lg border p-3">
+                  <summary className="text-xs font-medium text-muted-foreground uppercase tracking-wider cursor-pointer hover:text-foreground">
+                    How a new post is added
+                  </summary>
+                  <p className="text-sm mt-2 whitespace-pre-wrap leading-relaxed">{m.how_to_create_new_post}</p>
+                </details>
+              )}
+
+              {/* Existing posts inventory */}
+              {inventory.length > 0 && (
+                <div className="rounded-lg border p-3 space-y-2">
+                  <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                    Existing Blog Posts ({inventory.length})
+                  </p>
+                  <div className="space-y-1 max-h-64 overflow-y-auto">
+                    {inventory.map((post, i) => (
+                      <div key={i} className="flex items-center gap-2 text-xs">
+                        <FileText className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                        <span className="font-medium truncate">{post.title || post.slug || post.filename}</span>
+                        <span className="text-muted-foreground font-mono shrink-0">({post.filename})</span>
+                        {post.date && (
+                          <span className="text-muted-foreground text-[10px] ml-auto shrink-0">{post.date}</span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </>
+          );
+        })()}
 
         {/* User instructions */}
         {status.user_instructions && isVerified && (
@@ -1105,7 +1001,12 @@ function PostsSection() {
   const [activeTab, setActiveTab] = useState<"improve" | "generate">("improve");
   const { data: ghStatus } = useQuery({ queryKey: ["github", "status"], queryFn: githubApi.status });
   const canOperate = ghStatus?.connected && ghStatus?.repo_full_name && ghStatus?.analysis_verified;
-  const existingPosts = ghStatus?.repo_analysis?.existing_posts || [];
+  // Inventory entries can have a null title (e.g. when frontmatter parse fell
+  // back to filename); ImproveTab expects a string, so coalesce here.
+  const existingPosts = (ghStatus?.repo_analysis?.inventory ?? []).map((p) => ({
+    filename: p.filename,
+    title: p.title || p.filename,
+  }));
 
   return (
     <div className="space-y-4">

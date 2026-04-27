@@ -125,59 +125,42 @@ export interface ProductContext {
   industry: string;
 }
 
-export interface RepoAnalysis {
-  product?: ProductContext;
-  ssg: string;
+export interface BlogMechanism {
+  has_blog_system: boolean;
+  language?: string | null;
+  ssg?: string | null;
   ssg_version?: string | null;
-  ci_cd?: string;
-  content_directory: string;
-  file_naming?: string;
-  frontmatter?: {
-    required_fields?: string[];
-    field_details?: Record<string, string>;
-    constant_fields?: Record<string, string>;
-    optional_fields?: string[];
-  };
-  body_format?: {
-    type?: string;
-    description?: string;
-    image_handling?: string;
-    internal_links?: string;
-  };
-  body_structure?: {
-    section_template?: string;
-    opening_pattern?: string;
-    closing_pattern?: string;
-    list_usage?: string;
-    image_placement?: string;
-    uses_callouts?: boolean;
-    uses_tables?: boolean;
-    uses_blockquotes?: boolean;
-    uses_faq_block?: boolean;
-    uses_cta_links?: boolean;
-    rich_components?: string[];
-  };
-  markup_examples?: {
-    frontmatter?: string;
-    section_template?: string;
-    faq_block?: string;
-    table?: string;
-    callout?: string;
-    blockquote?: string;
-    cta_link?: string;
-  };
-  writing_style?: {
-    tone?: string;
-    avg_word_count?: number;
-    uses_code_blocks?: boolean;
-    uses_images?: boolean;
-  };
-  existing_posts?: Array<{
-    filename: string;
-    title: string;
-  }>;
-  warnings?: string[];
-  summary: string;
+  ci_cd?: string | null;
+  content_directory?: string | null;
+  file_naming?: string | null;
+  body_format?: string | null;
+  frontmatter_schema?: {
+    required?: Record<string, string>;
+    optional?: Record<string, string>;
+    constants?: Record<string, string>;
+  } | null;
+  internal_link_pattern?: string | null;
+  image_system?: {
+    local_image_dir?: string | null;
+    local_url_prefix?: string | null;
+    frontmatter_image_field?: string | null;
+    markup_template?: string | null;
+  } | null;
+  wrapping_components?: string | null;
+  how_to_create_new_post?: string | null;
+}
+
+export interface BlogPost {
+  filename: string;
+  slug?: string | null;
+  title?: string | null;
+  date?: string | null;
+}
+
+export interface RepoAnalysis {
+  product: ProductContext;
+  mechanism: BlogMechanism;
+  inventory: BlogPost[];
 }
 
 export interface GitHubConnection {
