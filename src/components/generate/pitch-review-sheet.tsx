@@ -26,7 +26,12 @@ interface Props {
 export function PitchReviewSheet({ open, onOpenChange, idea }: Props) {
   const queryClient = useQueryClient();
   const [title, setTitle] = useState(() => idea?.title || "");
-  const [sections, setSections] = useState<string[]>(() => idea?.sections || []);
+  // Editable headings derived from the pitch's section_outline. The per-row
+  // kind/intent metadata stays attached via index lookup into idea.section_outline
+  // — kept on the pitch task result, not part of the editable state.
+  const [sections, setSections] = useState<string[]>(
+    () => (idea?.section_outline ?? []).map((s) => s.heading),
+  );
   const [notes, setNotes] = useState("");
 
   const approve = useMutation({
@@ -202,7 +207,7 @@ export function PitchReviewSheet({ open, onOpenChange, idea }: Props) {
               Each section's shape (prose, table, checklist, etc.) is set by the pitch agent and shown as a badge.
             </p>
             {sections.map((section, i) => {
-              const spec = idea.section_specs?.[i];
+              const spec = idea.section_outline?.[i];
               return (
                 <div key={i} className="space-y-1">
                   <div className="flex gap-2 items-center">
@@ -258,16 +263,6 @@ export function PitchReviewSheet({ open, onOpenChange, idea }: Props) {
             />
           </div>
 
-          {idea.seo_keywords && idea.seo_keywords.length > 0 && (
-            <div className="flex flex-wrap gap-1.5 pt-1">
-              <span className="text-xs text-muted-foreground mr-1">SEO keywords:</span>
-              {idea.seo_keywords.map((kw) => (
-                <Badge key={kw} variant="outline" className="text-[10px]">
-                  {kw}
-                </Badge>
-              ))}
-            </div>
-          )}
         </div>
 
         <SheetFooter className="px-6 py-4 border-t">

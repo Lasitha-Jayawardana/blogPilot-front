@@ -62,11 +62,16 @@ export function IdeaCard({ idea, onReview }: Props) {
           </div>
         </div>
         <div className="flex items-center gap-2 mt-2 flex-wrap">
-          {idea.seo_keywords?.slice(0, 3).map((kw) => (
-            <Badge key={kw} variant="outline" className="text-[10px]">
-              {kw}
+          {idea.archetype && (
+            <Badge variant="secondary" className="text-[10px] capitalize">
+              {idea.archetype.replace(/_/g, " ")}
             </Badge>
-          ))}
+          )}
+          {idea.primary_keyword && (
+            <Badge variant="outline" className="text-[10px] font-mono">
+              {idea.primary_keyword}
+            </Badge>
+          )}
           {idea.generations.length > 0 && (
             <Badge variant="secondary" className="text-[10px]">
               {idea.generations.length} generation{idea.generations.length !== 1 ? "s" : ""}
@@ -95,24 +100,19 @@ export function IdeaCard({ idea, onReview }: Props) {
                 <p>{idea.target_audience}</p>
               </div>
             )}
-            {idea.sections && idea.sections.length > 0 && (
+            {idea.section_outline && idea.section_outline.length > 0 && (
               <div className="space-y-1">
-                <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Sections</p>
-                {idea.sections.map((s, i) => (
-                  <div key={i} className="flex gap-2 text-sm">
+                <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Outline</p>
+                {idea.section_outline.map((s, i) => (
+                  <div key={i} className="flex gap-2 text-sm items-start">
                     <span className="text-xs text-muted-foreground w-5 text-right shrink-0 mt-0.5">{i + 1}.</span>
-                    <span>{s}</span>
+                    <span className="flex-1">{s.heading}</span>
+                    {s.kind && (
+                      <Badge variant="outline" className="text-[10px] shrink-0 mt-0.5">
+                        {s.kind}
+                      </Badge>
+                    )}
                   </div>
-                ))}
-              </div>
-            )}
-            {idea.seo_keywords && idea.seo_keywords.length > 0 && (
-              <div className="flex flex-wrap gap-1.5">
-                <span className="text-xs text-muted-foreground mr-1">All keywords:</span>
-                {idea.seo_keywords.map((kw) => (
-                  <Badge key={kw} variant="outline" className="text-xs">
-                    {kw}
-                  </Badge>
                 ))}
               </div>
             )}

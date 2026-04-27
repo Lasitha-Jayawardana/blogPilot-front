@@ -228,7 +228,7 @@ export interface PostHistoryItem {
   completed_at: string | null;
 }
 
-export interface SectionSpec {
+export interface SectionOutlineEntry {
   heading: string;
   kind: "prose" | "steps" | "table" | "checklist" | "faq" | "code" | "comparison" | "callout";
   intent: string;
@@ -246,8 +246,7 @@ export interface BlogPitch {
   archetype: string;
   hook: string;
   promise: string;
-  sections: string[];
-  section_specs: SectionSpec[];
+  section_outline: SectionOutlineEntry[];
   product_tie_in: ProductTieIn;
   search_intent: string;
   primary_keyword: string;
@@ -256,7 +255,7 @@ export interface BlogPitch {
   serp_feature_target: string;
   aeo_angle: string;
   estimated_words: number;
-  seo_keywords: string[];
+  needs_summary_visual: boolean;
 }
 
 export interface IdeaGeneration {
@@ -278,8 +277,7 @@ export interface Idea {
   archetype: string;
   hook: string;
   promise: string;
-  sections: string[];
-  section_specs: SectionSpec[];
+  section_outline: SectionOutlineEntry[];
   product_tie_in: ProductTieIn;
   search_intent: string;
   primary_keyword: string;
@@ -287,7 +285,7 @@ export interface Idea {
   long_tail_variants: string[];
   serp_feature_target: string;
   aeo_angle: string;
-  seo_keywords: string[];
+  needs_summary_visual: boolean;
   estimated_words: number | null;
   status: "active" | "archived";
   created_at: string | null;
