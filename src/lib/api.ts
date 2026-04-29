@@ -38,7 +38,7 @@ export const githubApi = {
       body: JSON.stringify({ repo_full_name }),
     }),
   branches: () => request<Array<{ name: string; protected: boolean }>>("/github/branches"),
-  updateSettings: (data: { branch?: string }) =>
+  updateSettings: (data: { branch?: string; live_sample_url?: string }) =>
     request("/github/settings", { method: "POST", body: JSON.stringify(data) }),
   analyze: () => request<{ task_id: number }>("/github/analyze", { method: "POST" }),
   verifyAnalysis: (verified: boolean, user_instructions?: string | null) =>
@@ -174,6 +174,7 @@ export interface GitHubConnection {
   repo_analysis: RepoAnalysis | null;
   analysis_verified: boolean;
   user_instructions: string | null;
+  live_sample_url: string | null;
 }
 
 export interface SearchConsoleConnection {

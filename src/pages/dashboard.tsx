@@ -85,6 +85,12 @@ export function DashboardPage() {
 
 function RepoSettings({ status }: { status: GitHubConnection }) {
   const queryClient = useQueryClient();
+  const [liveUrl, setLiveUrl] = useState(status.live_sample_url ?? "");
+
+  // Keep input in sync if status updates from the server
+  useEffect(() => {
+    setLiveUrl(status.live_sample_url ?? "");
+  }, [status.live_sample_url]);
 
   const { data: branches, isLoading: branchesLoading } = useQuery({
     queryKey: ["github", "branches"],
@@ -95,14 +101,17 @@ function RepoSettings({ status }: { status: GitHubConnection }) {
   const updateSettings = useMutation({
     mutationFn: githubApi.updateSettings,
     onMutate: async (data) => {
-      // Optimistic update — immediately reflect the change in UI
       await queryClient.cancelQueries({ queryKey: ["github", "status"] });
       const previous = queryClient.getQueryData<GitHubConnection>(["github", "status"]);
       if (previous) {
+        const branchChanged = data.branch !== undefined && data.branch !== previous.repo_default_branch;
         queryClient.setQueryData(["github", "status"], {
           ...previous,
           repo_default_branch: data.branch ?? previous.repo_default_branch,
-          analysis_verified: false,
+          live_sample_url: data.live_sample_url ?? previous.live_sample_url,
+          // Only invalidate analysis when something analysis-impacting changes;
+          // changing the live sample URL alone shouldn't reset verification.
+          analysis_verified: branchChanged ? false : previous.analysis_verified,
         });
       }
       return { previous };
@@ -118,6 +127,12 @@ function RepoSettings({ status }: { status: GitHubConnection }) {
       toast.success("Settings updated");
     },
   });
+
+  const persistLiveUrl = () => {
+    const trimmed = liveUrl.trim();
+    if (trimmed === (status.live_sample_url ?? "")) return; // no change
+    updateSettings.mutate({ live_sample_url: trimmed });
+  };
 
   return (
     <div className="space-y-3 rounded-lg border p-3 text-sm">
@@ -150,6 +165,29 @@ function RepoSettings({ status }: { status: GitHubConnection }) {
         )}
       </div>
 
+      {/* Live sample URL — used by the mechanism agent to spot-validate
+          analysis claims against actual rendered HTML on the deployed site.
+          Optional; saving on blur to avoid noisy mutation traffic. */}
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground">Live blog post URL (optional)</Label>
+        <Input
+          type="url"
+          inputMode="url"
+          placeholder="https://yourblog.com/blog/any-published-post"
+          value={liveUrl}
+          onChange={(e) => setLiveUrl(e.target.value)}
+          onBlur={persistLiveUrl}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.currentTarget.blur();
+            }
+          }}
+          className="h-8 text-xs"
+        />
+        <p className="text-[11px] text-muted-foreground leading-snug">
+          Paste any one published post URL from your live deployed site. The analyzer uses it to spot-validate its findings against the rendered HTML — code captures intent, the live page is ground truth. Pick a post that uses your richest frontmatter (FAQs, key insights, hero image, etc.) for best results.
+        </p>
+      </div>
     </div>
   );
 }
