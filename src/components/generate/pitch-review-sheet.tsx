@@ -201,6 +201,24 @@ export function PitchReviewSheet({ open, onOpenChange, idea }: Props) {
             </div>
           )}
 
+          {idea.research_targets && idea.research_targets.length > 0 && (
+            <div className="rounded-lg border bg-muted/30 p-3 space-y-2 text-sm">
+              <div className="flex items-center gap-2">
+                <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                  Research targets
+                </p>
+                <Badge variant="outline" className="text-[9px] px-1 py-0 h-4">
+                  the writer will fetch these before composing
+                </Badge>
+              </div>
+              <ul className="text-sm space-y-1 list-disc pl-5 leading-relaxed">
+                {idea.research_targets.map((t, i) => (
+                  <li key={i}>{t}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
           <div className="space-y-2">
             <Label className="text-sm font-medium">Sections / Outline</Label>
             <p className="text-xs text-muted-foreground">

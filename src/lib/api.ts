@@ -257,6 +257,7 @@ export interface BlogPitch {
   aeo_angle: string;
   estimated_words: number;
   needs_summary_visual: boolean;
+  research_targets: string[];
 }
 
 export interface IdeaGeneration {
@@ -287,6 +288,7 @@ export interface Idea {
   serp_feature_target: string;
   aeo_angle: string;
   needs_summary_visual: boolean;
+  research_targets: string[];
   estimated_words: number | null;
   status: "active" | "archived";
   created_at: string | null;
